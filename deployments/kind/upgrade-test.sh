@@ -97,7 +97,9 @@ api_offset() { curl -sf "http://localhost:$PORT/api/resources/v1/namespaces/defa
 
 kubernetes_settings=(--set resources.store=kubernetes --set operator.replicaCount=1 --set api.replicaCount=1 --set operator.workloads.gateway.replicaCount=1 --set operator.workloads.broker.replicaCount=1)
 redis_settings=(--set gateway.replicaCount=1 --set broker.replicaCount=1)
-previous_connections=(--set eventstore.connectionString="esdb://kurrentdb.$NAMESPACE.svc:2113?tls=false" --set redis.connectionString="redis.$NAMESPACE.svc:6379")
+# releases before 0.90.0 named the KurrentDB settings 'eventstore': the previous chart's values tell which name it takes
+if helm show values oci://ghcr.io/neuroglia-io/charts/cloud-streams --version "$PREVIOUS" 2> /dev/null | grep -q '^kurrentdb:'; then previous_store=kurrentdb; else previous_store=eventstore; fi
+previous_connections=(--set "$previous_store.connectionString=kurrentdb://kurrentdb.$NAMESPACE.svc:2113?tls=false" --set redis.connectionString="redis.$NAMESPACE.svc:6379")
 connections=(--set kurrentdb.connectionString="kurrentdb://kurrentdb.$NAMESPACE.svc:2113?tls=false" --set redis.connectionString="redis.$NAMESPACE.svc:6379")
 
 step "Installing KurrentDB and Redis"
