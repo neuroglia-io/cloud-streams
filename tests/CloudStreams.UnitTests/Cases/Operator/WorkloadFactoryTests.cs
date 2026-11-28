@@ -55,7 +55,10 @@ public class WorkloadFactoryTests
         }
         Assert.Equal("orders-gateway", workload.Deployment.Metadata.Name);
         Assert.Equal("orders-gateway-connections", workload.Connections.Metadata.Name);
-        Assert.Null(workload.Ingress);
+        Assert.Null(workload.PublicIngress);
+        Assert.Null(workload.PublicHttpRoute);
+        // the management endpoint is disabled by default: only the public port is served
+        Assert.Equal(WorkloadFactory.HttpPortName, Assert.Single(workload.Service.Spec.Ports).Name);
     }
 
     [Fact]
@@ -91,8 +94,11 @@ public class WorkloadFactoryTests
             Tolerations = [JsonNode.Parse("""{ "key": "dedicated", "operator": "Equal", "value": "events", "effect": "NoSchedule" }""")!.AsObject()],
             Affinity = JsonNode.Parse("""{ "podAntiAffinity": { "preferredDuringSchedulingIgnoredDuringExecution": [] } }""")!.AsObject(),
             PodLabels = new Dictionary<string, string>() { ["team"] = "orders", ["cloud-streams.io/gateway"] = "hijacked" },
-            ManagementApi = true,
-            Ingress = new() { Hosts = ["orders.example.com"], TlsSecretName = "orders-tls" }
+            Endpoints = new()
+            {
+                Public = new() { Ingress = new() { Hosts = ["orders.example.com"], TlsSecretName = "orders-tls" } },
+                Management = new() { Enabled = true }
+            }
         };
 
         // act
@@ -110,11 +116,83 @@ public class WorkloadFactoryTests
         Assert.Equal("orders", pod.Metadata.Labels["cloud-streams.io/gateway"]);
         Assert.Equal("true", pod.Spec.Containers.Single().Env.Single(e => e.Name == "ManagementApi__Enabled").Value);
         Assert.Equal("gateway:1", pod.Spec.Containers.Single().Image);
-        var ingress = Assert.IsType<V1Ingress>(result.Ingress);
+        var ingress = Assert.IsType<V1Ingress>(result.PublicIngress);
         Assert.Equal("nginx", ingress.Spec.IngressClassName);
         Assert.Equal("b", ingress.Metadata.Annotations["a"]);
         Assert.Equal("orders.example.com", Assert.Single(ingress.Spec.Rules).Host);
         Assert.Equal("orders-tls", Assert.Single(ingress.Spec.Tls).SecretName);
+        Assert.Equal(WorkloadFactory.HttpPortName, Assert.Single(ingress.Spec.Rules[0].Http.Paths).Backend.Service.Port.Name);
+    }
+
+    [Fact]
+    public void The_Management_Endpoint_Should_Be_Served_On_A_Port_Of_Its_Own()
+    {
+        // arrange
+        var workload = new GatewayWorkloadConfiguration() { Endpoints = new() { Management = new() { Enabled = true, Ingress = new() { Hosts = ["admin.example.com"] } } } };
+
+        // act
+        var result = CreateFactory().Create(Gateway(workload), Connections);
+
+        // assert
+        var container = result.Deployment.Spec.Template.Spec.Containers.Single();
+        var env = container.Env.ToDictionary(e => e.Name);
+        Assert.Equal(("true", "8081", "8080;8081"), (env["ManagementApi__Enabled"].Value, env["ManagementApi__Port"].Value, env["ASPNETCORE_HTTP_PORTS"].Value));
+        Assert.Contains(container.Ports, p => p.Name == WorkloadFactory.ManagementPortName && p.ContainerPort == 8081);
+        Assert.Contains(result.Service.Spec.Ports, p => p.Name == WorkloadFactory.ManagementPortName && p.Port == 8081);
+        // the management ingress routes to the management port, and the public endpoint, which asks for none, isn't exposed
+        var ingress = Assert.IsType<V1Ingress>(result.ManagementIngress);
+        Assert.Equal("orders-gateway-management", ingress.Metadata.Name);
+        Assert.Equal(WorkloadFactory.ManagementPortName, Assert.Single(ingress.Spec.Rules[0].Http.Paths).Backend.Service.Port.Name);
+        Assert.Null(result.PublicIngress);
+    }
+
+    [Fact]
+    public void The_Management_Endpoint_Should_Not_Share_The_Public_Port()
+    {
+        var workload = new GatewayWorkloadConfiguration() { Endpoints = new() { Management = new() { Enabled = true, Port = 8080 } } };
+        Assert.Throws<InvalidOperationException>(() => CreateFactory().Create(Gateway(workload), Connections));
+    }
+
+    [Fact]
+    public void A_Disabled_Management_Endpoint_Should_Not_Be_Exposed()
+    {
+        var workload = new GatewayWorkloadConfiguration() { Endpoints = new() { Management = new() { Enabled = false, Ingress = new() { Hosts = ["admin.example.com"] }, HttpRoute = new() { ParentRefs = [new() { Name = "internal" }] } } } };
+        var result = CreateFactory().Create(Gateway(workload), Connections);
+        Assert.Null(result.ManagementIngress);
+        Assert.Null(result.ManagementHttpRoute);
+        Assert.Equal("false", result.Deployment.Spec.Template.Spec.Containers.Single().Env.Single(e => e.Name == "ManagementApi__Enabled").Value);
+    }
+
+    [Fact]
+    public void Each_Endpoint_Should_Be_Exposed_By_An_HttpRoute_To_Its_Own_Port()
+    {
+        // arrange
+        var workload = new GatewayWorkloadConfiguration()
+        {
+            Endpoints = new()
+            {
+                Public = new() { HttpRoute = new() { ParentRefs = [new() { Name = "public", Namespace = "infra", SectionName = "https" }], Hostnames = ["events.example.com"] } },
+                Management = new() { Enabled = true, Port = 9090, HttpRoute = new() { ParentRefs = [new() { Name = "internal" }] } }
+            }
+        };
+
+        // act
+        var result = CreateFactory().Create(Gateway(workload), Connections);
+
+        // assert
+        var route = Assert.IsType<JsonObject>(result.PublicHttpRoute);
+        Assert.Equal(("gateway.networking.k8s.io/v1", "HTTPRoute", "orders-gateway", "tenant-a"), (route["apiVersion"]!.GetValue<string>(), route["kind"]!.GetValue<string>(), route["metadata"]!["name"]!.GetValue<string>(), route["metadata"]!["namespace"]!.GetValue<string>()));
+        var parent = route["spec"]!["parentRefs"]![0]!;
+        Assert.Equal(("gateway.networking.k8s.io", "Gateway", "public", "infra", "https"), (parent["group"]!.GetValue<string>(), parent["kind"]!.GetValue<string>(), parent["name"]!.GetValue<string>(), parent["namespace"]!.GetValue<string>(), parent["sectionName"]!.GetValue<string>()));
+        Assert.Equal("events.example.com", route["spec"]!["hostnames"]![0]!.GetValue<string>());
+        var backend = route["spec"]!["rules"]![0]!["backendRefs"]![0]!;
+        Assert.Equal(("orders-gateway", WorkloadFactory.PublicServicePort), (backend["name"]!.GetValue<string>(), backend["port"]!.GetValue<int>()));
+        // the route is owned by the gateway, as the other objects of its workload
+        Assert.Equal("orders", route["metadata"]!["ownerReferences"]![0]!["name"]!.GetValue<string>());
+        var management = Assert.IsType<JsonObject>(result.ManagementHttpRoute);
+        Assert.Equal("orders-gateway-management", management["metadata"]!["name"]!.GetValue<string>());
+        Assert.Equal(9090, management["spec"]!["rules"]![0]!["backendRefs"]![0]!["port"]!.GetValue<int>());
+        Assert.Null(management["spec"]!["hostnames"]);
     }
 
     [Fact]

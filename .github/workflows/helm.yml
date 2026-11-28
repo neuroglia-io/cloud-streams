@@ -28,14 +28,26 @@ jobs:
         run: |
           set -euo pipefail
           chart=deployments/helm/cloud-streams
+          connections="--set kurrentdb.connectionString=kurrentdb://kurrentdb:2113 --set redis.connectionString=redis:6379"
           # the defaults, with connection strings
           helm template cs "$chart" --set kurrentdb.connectionString=kurrentdb://kurrentdb:2113 --set redis.connectionString=redis:6379 > /dev/null
           # every optional feature at once
           helm template cs "$chart" --set kurrentdb.existingSecret=connections --set redis.existingSecret=connections \
-            --set gateway.managementApi.port=8081 --set gateway.ingress.enabled=true --set gateway.managementIngress.enabled=true \
+            --set gateway.endpoints.public.ingress.enabled=true --set gateway.endpoints.management.ingress.enabled=true \
+            --set gateway.endpoints.public.httpRoute.enabled=true,gateway.endpoints.public.httpRoute.parentRefs[0].name=public \
+            --set gateway.endpoints.management.httpRoute.enabled=true,gateway.endpoints.management.httpRoute.parentRefs[0].name=internal \
             --set retention.maxAge=P30D --set retention.maxCount=1000000 --set telemetry.otlpEndpoint=http://otel:4317 > /dev/null
+          # each endpoint is exposed on its own port: the public HTTPRoute and ingress never route to the management port
+          exposed=$(helm template cs "$chart" $connections --set gateway.endpoints.public.ingress.enabled=true --set gateway.endpoints.management.ingress.enabled=true \
+            --set gateway.endpoints.public.httpRoute.enabled=true,gateway.endpoints.public.httpRoute.parentRefs[0].name=public \
+            --set gateway.endpoints.management.httpRoute.enabled=true,gateway.endpoints.management.httpRoute.parentRefs[0].name=internal)
+          test "$(grep -c '^kind: HTTPRoute' <<< "$exposed")" -eq 2
+          test "$(grep -c '^kind: Ingress' <<< "$exposed")" -eq 2
+          grep -q 'name: ManagementApi__Port' <<< "$exposed"
+          # an enabled HTTPRoute requires its parents, and the management endpoint never shares the public port
+          if helm template cs "$chart" $connections --set gateway.endpoints.public.httpRoute.enabled=true > /dev/null 2>&1; then echo "an HTTPRoute without parents should fail"; exit 1; fi
+          if helm template cs "$chart" $connections --set gateway.endpoints.management.port=8080 > /dev/null 2>&1; then echo "sharing the public port should fail"; exit 1; fi
           # gateways and brokers of several namespaces, which get their own objects and selectors
-          connections="--set kurrentdb.connectionString=kurrentdb://kurrentdb:2113 --set redis.connectionString=redis:6379"
           instances="--set gateways[0].name=orders,gateways[0].namespace=tenant-a,gateways[1].name=billing,gateways[1].namespace=tenant-b --set brokers[0].name=orders,brokers[0].namespace=tenant-a --set secrets.sharedWith[0]=tenant-a"
           rendered=$(helm template cs "$chart" $connections $instances)
           test "$(grep -c '^kind: Deployment' <<< "$rendered")" -eq 3

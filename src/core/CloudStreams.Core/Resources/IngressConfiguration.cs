@@ -14,7 +14,7 @@
 namespace CloudStreams.Core.Resources;
 
 /// <summary>
-/// Represents an object used to configure the Kubernetes ingress that exposes the public endpoints of a gateway
+/// Represents an object used to configure the Kubernetes ingress that exposes an endpoint of a gateway
 /// </summary>
 /// <remarks>
 /// The ingress' annotations are set by the operator's configuration only, since some ingress controllers read configuration snippets from them
@@ -30,7 +30,7 @@ public record IngressConfiguration
     public virtual string? ClassName { get; set; }
 
     /// <summary>
-    /// Gets/sets the hosts the gateway is exposed on, whose every path routes to it
+    /// Gets/sets the hosts the endpoint is exposed on, whose every path routes to it
     /// </summary>
     [Required, MinLength(1)]
     [DataMember(Order = 2, Name = "hosts"), JsonPropertyOrder(2), JsonPropertyName("hosts"), YamlMember(Order = 2, Alias = "hosts")]

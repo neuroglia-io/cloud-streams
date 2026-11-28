@@ -35,6 +35,7 @@
 {{- if eq $component "gateway" }}
 {{- $_ := set $workload "IngressClassName" $values.ingressClassName }}
 {{- $_ := set $workload "IngressAnnotations" $values.ingressAnnotations }}
+{{- $_ := set $workload "ManagementPort" (int $values.managementPort) }}
 {{- end }}
 {{- $_ := set $workloads $component $workload }}
 {{- end }}
@@ -75,16 +76,19 @@
 {{- with index $item $key }}{{ $_ := set $workload $key . }}{{ end }}
 {{- end }}
 {{- if eq $component "gateway" }}
-{{- with $item.managementApi }}{{ if hasKey . "enabled" }}{{ $_ := set $workload "managementApi" .enabled }}{{ end }}{{ end }}
-{{- with $item.ingress }}
-{{- if .enabled }}
-{{- $hosts := list }}
-{{- range .hosts }}{{ $hosts = append $hosts .host }}{{ end }}
-{{- $ingress := dict "hosts" $hosts }}
-{{- with .className }}{{ $_ := set $ingress "className" . }}{{ end }}
-{{- with .tls }}{{ with first . }}{{ with .secretName }}{{ $_ := set $ingress "tlsSecretName" . }}{{ end }}{{ end }}{{ end }}
-{{- $_ := set $workload "ingress" $ingress }}
+{{- with $item.endpoints }}
+{{- $endpoints := dict }}
+{{- with .public }}
+{{- $public := include "cloud-streams.resourceExposure" . | fromJson }}
+{{- if $public }}{{ $_ := set $endpoints "public" $public }}{{ end }}
 {{- end }}
+{{- with .management }}
+{{- $management := include "cloud-streams.resourceExposure" . | fromJson }}
+{{- if hasKey . "enabled" }}{{ $_ := set $management "enabled" .enabled }}{{ end }}
+{{- with .port }}{{ $_ := set $management "port" (int .) }}{{ end }}
+{{- if $management }}{{ $_ := set $endpoints "management" $management }}{{ end }}
+{{- end }}
+{{- if $endpoints }}{{ $_ := set $workload "endpoints" $endpoints }}{{ end }}
 {{- end }}
 {{- end }}
 {{- $spec := deepCopy ($item.spec | default dict) }}

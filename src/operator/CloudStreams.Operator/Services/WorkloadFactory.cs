@@ -47,6 +47,44 @@ public class WorkloadFactory(OperatorOptions options, KubernetesResourceStoreOpt
     public const string HttpPortName = "http";
 
     /// <summary>
+    /// Gets the name of the port gateways serve their management endpoint on, when it's enabled
+    /// </summary>
+    public const string ManagementPortName = "management";
+
+    /// <summary>
+    /// Gets the port of the workloads' services that routes to their public endpoint
+    /// </summary>
+    public const int PublicServicePort = 80;
+
+    /// <summary>
+    /// Gets the API group of the Gateway API, whose HTTPRoutes expose the endpoints of gateways
+    /// </summary>
+    public const string HttpRouteGroup = "gateway.networking.k8s.io";
+
+    /// <summary>
+    /// Gets the version of the Gateway API's HTTPRoutes
+    /// </summary>
+    public const string HttpRouteVersion = "v1";
+
+    /// <summary>
+    /// Gets the plural name of the Gateway API's HTTPRoutes
+    /// </summary>
+    public const string HttpRoutePlural = "httproutes";
+
+    /// <summary>
+    /// Gets the name of the objects that expose the management endpoint of a workload, e.g. 'orders-gateway-management', at most 63 characters long
+    /// </summary>
+    /// <param name="objectName">The name of the workload's objects</param>
+    /// <returns>The name of the management endpoint's objects</returns>
+    public static string GetManagementObjectName(string objectName)
+    {
+        var name = $"{objectName}-management";
+        if (name.Length <= 63) return name;
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name)))[..8].ToLowerInvariant();
+        return $"{name[..(63 - hash.Length - 1)].TrimEnd('-')}-{hash}";
+    }
+
+    /// <summary>
     /// Gets the name of the objects of the workload of the specified resource, e.g. 'orders-gateway', at most 63 characters long
     /// </summary>
     /// <param name="kind">The kind of the resource</param>
@@ -127,14 +165,19 @@ public class WorkloadFactory(OperatorOptions options, KubernetesResourceStoreOpt
             // the replicas restart when the connection strings change
             ["checksum/connections"] = Convert.ToHexString(SHA256.HashData(connections.OrderBy(c => c.Key).SelectMany(c => Encoding.UTF8.GetBytes(c.Key).Concat(c.Value)).ToArray())).ToLowerInvariant()
         };
-        var gatewayWorkload = workload as GatewayWorkloadConfiguration;
+        var endpoints = (workload as GatewayWorkloadConfiguration)?.Endpoints;
+        var management = endpoints?.Management?.Enabled == true ? endpoints.Management : null;
+        int? managementPort = management == null ? null : management.Port ?? options.Gateway.ManagementPort;
+        if (managementPort == defaults.Port) throw new InvalidOperationException($"The management endpoint of the gateway can't be served on its public port {defaults.Port}: set another 'spec.workload.endpoints.management.port'");
+        List<V1ContainerPort> containerPorts = [new V1ContainerPort(defaults.Port, name: HttpPortName)];
+        if (managementPort.HasValue) containerPorts.Add(new V1ContainerPort(managementPort.Value, name: ManagementPortName));
         var container = new V1Container()
         {
             Name = kind.Component,
             Image = defaults.Image,
             ImagePullPolicy = defaults.ImagePullPolicy,
-            Ports = [new V1ContainerPort(defaults.Port, name: HttpPortName)],
-            Env = this.CreateEnvironment(resource, defaults, connectionsName, gatewayWorkload?.ManagementApi == true),
+            Ports = containerPorts,
+            Env = this.CreateEnvironment(resource, defaults, connectionsName, managementPort),
             Resources = ToKubernetes(workload.Resources ?? defaults.Resources),
             SecurityContext = defaults.SecurityContext,
             LivenessProbe = new() { HttpGet = new() { Path = "/healthz/live", Port = HttpPortName }, InitialDelaySeconds = 10, PeriodSeconds = 10, TimeoutSeconds = 5, FailureThreshold = 3 },
@@ -178,7 +221,9 @@ public class WorkloadFactory(OperatorOptions options, KubernetesResourceStoreOpt
             {
                 Type = "ClusterIP",
                 Selector = selector,
-                Ports = [new V1ServicePort(80, name: HttpPortName, targetPort: HttpPortName)]
+                Ports = managementPort.HasValue
+                    ? [new V1ServicePort(PublicServicePort, name: HttpPortName, targetPort: HttpPortName), new V1ServicePort(managementPort.Value, name: ManagementPortName, targetPort: ManagementPortName)]
+                    : [new V1ServicePort(PublicServicePort, name: HttpPortName, targetPort: HttpPortName)]
             }
         };
         var pdb = defaults.PodDisruptionBudget ? new V1PodDisruptionBudget()
@@ -188,27 +233,52 @@ public class WorkloadFactory(OperatorOptions options, KubernetesResourceStoreOpt
             Metadata = Metadata(name),
             Spec = new() { MaxUnavailable = defaults.MaxUnavailable, Selector = new() { MatchLabels = selector } }
         } : null;
-        V1Ingress? ingress = null;
-        if (gatewayWorkload?.Ingress is IngressConfiguration ingressConfiguration && ingressConfiguration.Hosts.Count > 0)
+        // each endpoint is exposed on its own port of the service, so that exposing the public one never exposes the management one
+        V1Ingress? Ingress(string objectName, IngressConfiguration? configuration, string portName)
         {
-            var metadata = Metadata(name);
+            if (configuration == null || configuration.Hosts.Count < 1) return null;
+            var metadata = Metadata(objectName);
             if (options.Gateway.IngressAnnotations.Count > 0) metadata.Annotations = new Dictionary<string, string>(options.Gateway.IngressAnnotations);
-            ingress = new()
+            return new()
             {
                 ApiVersion = "networking.k8s.io/v1",
                 Kind = "Ingress",
                 Metadata = metadata,
                 Spec = new()
                 {
-                    IngressClassName = ingressConfiguration.ClassName ?? options.Gateway.IngressClassName,
-                    Tls = string.IsNullOrWhiteSpace(ingressConfiguration.TlsSecretName) ? null : [new V1IngressTLS([.. ingressConfiguration.Hosts], ingressConfiguration.TlsSecretName)],
-                    Rules = ingressConfiguration.Hosts.Select(host => new V1IngressRule(host, new V1HTTPIngressRuleValue(
+                    IngressClassName = configuration.ClassName ?? options.Gateway.IngressClassName,
+                    Tls = string.IsNullOrWhiteSpace(configuration.TlsSecretName) ? null : [new V1IngressTLS([.. configuration.Hosts], configuration.TlsSecretName)],
+                    Rules = configuration.Hosts.Select(host => new V1IngressRule(host, new V1HTTPIngressRuleValue(
                     [
-                        new V1HTTPIngressPath(new V1IngressBackend(service: new V1IngressServiceBackend(name, new V1ServiceBackendPort(name: HttpPortName))), "Prefix", "/")
+                        new V1HTTPIngressPath(new V1IngressBackend(service: new V1IngressServiceBackend(name, new V1ServiceBackendPort(name: portName))), "Prefix", "/")
                     ]))).ToList()
                 }
             };
         }
+        JsonObject? HttpRoute(string objectName, HttpRouteConfiguration? configuration, int servicePort)
+        {
+            if (configuration == null || configuration.ParentRefs.Count < 1) return null;
+            var spec = new JsonObject()
+            {
+                ["parentRefs"] = new JsonArray([.. configuration.ParentRefs.Select(parent =>
+                {
+                    var reference = new JsonObject() { ["group"] = HttpRouteGroup, ["kind"] = "Gateway", ["name"] = parent.Name };
+                    if (!string.IsNullOrWhiteSpace(parent.Namespace)) reference["namespace"] = parent.Namespace;
+                    if (!string.IsNullOrWhiteSpace(parent.SectionName)) reference["sectionName"] = parent.SectionName;
+                    return (JsonNode)reference;
+                })]),
+                ["rules"] = new JsonArray(new JsonObject() { ["backendRefs"] = new JsonArray(new JsonObject() { ["name"] = name, ["port"] = servicePort }) })
+            };
+            if (configuration.Hostnames is { Count: > 0 } hostnames) spec["hostnames"] = new JsonArray([.. hostnames.Select(h => (JsonNode)JsonValue.Create(h))]);
+            return new JsonObject()
+            {
+                ["apiVersion"] = $"{HttpRouteGroup}/{HttpRouteVersion}",
+                ["kind"] = "HTTPRoute",
+                ["metadata"] = JsonNode.Parse(KubernetesJson.Serialize(Metadata(objectName))),
+                ["spec"] = spec
+            };
+        }
+        var managementName = GetManagementObjectName(name);
         return new()
         {
             Name = name,
@@ -238,7 +308,10 @@ public class WorkloadFactory(OperatorOptions options, KubernetesResourceStoreOpt
             Deployment = deployment,
             Service = service,
             PodDisruptionBudget = pdb,
-            Ingress = ingress
+            PublicIngress = Ingress(name, endpoints?.Public?.Ingress, HttpPortName),
+            ManagementIngress = managementPort.HasValue ? Ingress(managementName, management!.Ingress, ManagementPortName) : null,
+            PublicHttpRoute = HttpRoute(name, endpoints?.Public?.HttpRoute, PublicServicePort),
+            ManagementHttpRoute = managementPort.HasValue ? HttpRoute(managementName, management!.HttpRoute, managementPort.Value) : null
         };
     }
 
@@ -248,14 +321,14 @@ public class WorkloadFactory(OperatorOptions options, KubernetesResourceStoreOpt
     /// <param name="resource">The gateway or the broker to create the environment variables of</param>
     /// <param name="defaults">The options of the workloads of the resource's kind</param>
     /// <param name="connectionsName">The name of the secret that holds the connection strings</param>
-    /// <param name="managementApi">A boolean indicating whether or not a gateway serves the management API</param>
+    /// <param name="managementPort">The port a gateway serves its management endpoint on, if it serves it</param>
     /// <returns>The environment variables of the workload</returns>
-    protected virtual List<V1EnvVar> CreateEnvironment(ManagedResource resource, WorkloadOptions defaults, string connectionsName, bool managementApi)
+    protected virtual List<V1EnvVar> CreateEnvironment(ManagedResource resource, WorkloadOptions defaults, string connectionsName, int? managementPort)
     {
         var @namespace = this.GetCloudStreamsNamespace(resource.Namespace);
         var env = new List<V1EnvVar>()
         {
-            new("ASPNETCORE_HTTP_PORTS", defaults.Port.ToString()),
+            new("ASPNETCORE_HTTP_PORTS", managementPort.HasValue ? $"{defaults.Port};{managementPort}" : defaults.Port.ToString()),
             new(resource.Kind.EnvironmentVariable("NAME"), resource.Name),
             new(resource.Kind.EnvironmentVariable("NAMESPACE"), @namespace),
             new("ConnectionStrings__kurrentdb", valueFrom: new() { SecretKeyRef = new("kurrentdb", connectionsName) }),
@@ -273,7 +346,11 @@ public class WorkloadFactory(OperatorOptions options, KubernetesResourceStoreOpt
             new("POD_NAMESPACE", valueFrom: new() { FieldRef = new("metadata.namespace") }),
             new("POD_NAME", valueFrom: new() { FieldRef = new("metadata.name") })
         };
-        if (resource.Kind == WorkloadKind.Gateway) env.Add(new("ManagementApi__Enabled", managementApi ? "true" : "false"));
+        if (resource.Kind == WorkloadKind.Gateway)
+        {
+            env.Add(new("ManagementApi__Enabled", managementPort.HasValue ? "true" : "false"));
+            if (managementPort.HasValue) env.Add(new("ManagementApi__Port", managementPort.Value.ToString()));
+        }
         var reserved = env.Select(e => e.Name).ToHashSet();
         env.AddRange(defaults.Env.Where(e => !reserved.Contains(e.Name)));
         return env;

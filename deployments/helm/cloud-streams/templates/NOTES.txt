@@ -8,8 +8,8 @@ and validates the resources written with kubectl:
   kubectl get gateways,brokers,subscriptions -A
 
 The API serves the management API and the dashboard{{ if .Values.api.namespaces }} of the namespaces {{ join ", " .Values.api.namespaces }}{{ else }} of every namespace{{ end }}:
-  kubectl port-forward -n {{ .Release.Namespace }} svc/{{ $api.objectName }} 8080:80
-  then open http://localhost:8080
+  kubectl port-forward -n {{ .Release.Namespace }} svc/{{ $api.objectName }} 8081:{{ $api.endpoints.management.port | default 8081 }}
+  then open http://localhost:8081
 {{- $secured := false }}
 {{- range concat ($api.env | default list) (.Values.operator.workloads.gateway.env | default list) }}{{ if eq .name "Authentication__Dashboard__Enabled" }}{{ $secured = true }}{{ end }}{{ end }}
 {{- if not $secured }}{{ $unsecured = append $unsecured $api.name }}{{ end }}
@@ -27,21 +27,19 @@ The operator creates the declared gateways and brokers, then deploys them:
 {{- else }}
 {{- range $values := (include "cloud-streams.instances" (dict "root" . "component" "gateway") | fromJson).items }}
 {{- if $values.enabled }}
-{{- $managementPort := toString $values.managementApi.port }}
+{{- $management := $values.endpoints.management }}
 
 Gateway '{{ $values.name }}' of the namespace '{{ $values.namespace }}' ({{ $values.replicaCount }} replica(s)), whose events belong to that namespace:
   kubectl port-forward svc/{{ $values.objectName }} 8080:80
   then publish events to http://localhost:8080/api/events/pub
-{{- if and $values.managementApi.enabled (ne $managementPort "") }}
-  The management API and the dashboard are only served on port {{ $managementPort }}:
-  kubectl port-forward svc/{{ $values.objectName }} 8081:{{ $managementPort }}
+{{- if $management.enabled }}
+  The management API and the dashboard are only served on port {{ $management.port | default 8081 }}:
+  kubectl port-forward svc/{{ $values.objectName }} 8081:{{ $management.port | default 8081 }}
   then open http://localhost:8081
-{{- else if $values.managementApi.enabled }}
-  and open the dashboard at http://localhost:8080
 {{- end }}
 {{- $secured := false }}
 {{- range $values.env }}{{ if eq .name "Authentication__Dashboard__Enabled" }}{{ $secured = true }}{{ end }}{{ end }}
-{{- if and $values.managementApi.enabled (not $secured) }}{{ $unsecured = append $unsecured $values.name }}{{ end }}
+{{- if and $management.enabled (not $secured) }}{{ $unsecured = append $unsecured $values.name }}{{ end }}
 {{- end }}
 {{- end }}
 {{- range $values := (include "cloud-streams.instances" (dict "root" . "component" "broker") | fromJson).items }}

@@ -253,9 +253,53 @@ public class WorkloadReconciler(ILogger<WorkloadReconciler> logger, OperatorLead
         await kubernetes.CoreV1.PatchNamespacedServiceAsync(Apply(workload.Service), workload.Name, ns, fieldManager: OperatorOptions.FieldManager, force: true, cancellationToken: cancellationToken).ConfigureAwait(false);
         if (workload.PodDisruptionBudget != null) await kubernetes.PolicyV1.PatchNamespacedPodDisruptionBudgetAsync(Apply(workload.PodDisruptionBudget), workload.Name, ns, fieldManager: OperatorOptions.FieldManager, force: true, cancellationToken: cancellationToken).ConfigureAwait(false);
         else await IgnoreNotFoundAsync(() => kubernetes.PolicyV1.DeleteNamespacedPodDisruptionBudgetAsync(workload.Name, ns, cancellationToken: cancellationToken)).ConfigureAwait(false);
-        if (workload.Ingress != null) await kubernetes.NetworkingV1.PatchNamespacedIngressAsync(Apply(workload.Ingress), workload.Name, ns, fieldManager: OperatorOptions.FieldManager, force: true, cancellationToken: cancellationToken).ConfigureAwait(false);
-        else if (resource.Kind == WorkloadKind.Gateway) await IgnoreNotFoundAsync(() => kubernetes.NetworkingV1.DeleteNamespacedIngressAsync(workload.Name, ns, cancellationToken: cancellationToken)).ConfigureAwait(false);
+        if (resource.Kind == WorkloadKind.Gateway)
+        {
+            var managementName = WorkloadFactory.GetManagementObjectName(workload.Name);
+            await this.ApplyIngressAsync(workload.PublicIngress, workload.Name, ns, cancellationToken).ConfigureAwait(false);
+            await this.ApplyIngressAsync(workload.ManagementIngress, managementName, ns, cancellationToken).ConfigureAwait(false);
+            await this.ApplyHttpRouteAsync(workload.PublicHttpRoute, workload.Name, ns, cancellationToken).ConfigureAwait(false);
+            await this.ApplyHttpRouteAsync(workload.ManagementHttpRoute, managementName, ns, cancellationToken).ConfigureAwait(false);
+        }
         return deployment;
+    }
+
+    /// <summary>
+    /// Applies the specified ingress of a gateway, or deletes it when the gateway no longer asks for it
+    /// </summary>
+    /// <param name="ingress">The ingress to apply, if any</param>
+    /// <param name="name">The name of the ingress</param>
+    /// <param name="ns">The namespace of the ingress</param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
+    /// <returns>A new awaitable <see cref="Task"/></returns>
+    protected virtual async Task ApplyIngressAsync(V1Ingress? ingress, string name, string ns, CancellationToken cancellationToken)
+    {
+        if (ingress != null) await kubernetes.NetworkingV1.PatchNamespacedIngressAsync(new V1Patch(ingress, V1Patch.PatchType.ApplyPatch), name, ns, fieldManager: OperatorOptions.FieldManager, force: true, cancellationToken: cancellationToken).ConfigureAwait(false);
+        else await IgnoreNotFoundAsync(() => kubernetes.NetworkingV1.DeleteNamespacedIngressAsync(name, ns, cancellationToken: cancellationToken)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Applies the specified Gateway API HTTPRoute of a gateway, or deletes it when the gateway no longer asks for it
+    /// </summary>
+    /// <param name="route">The route to apply, if any</param>
+    /// <param name="name">The name of the route</param>
+    /// <param name="ns">The namespace of the route</param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
+    /// <returns>A new awaitable <see cref="Task"/></returns>
+    /// <remarks>A cluster without the Gateway API has no route to delete, and refuses to create one, which is reported as the reason the gateway isn't reconciled</remarks>
+    protected virtual async Task ApplyHttpRouteAsync(JsonObject? route, string name, string ns, CancellationToken cancellationToken)
+    {
+        const string group = WorkloadFactory.HttpRouteGroup, version = WorkloadFactory.HttpRouteVersion, plural = WorkloadFactory.HttpRoutePlural;
+        if (route == null)
+        {
+            await IgnoreNotFoundAsync(() => kubernetes.CustomObjects.DeleteNamespacedCustomObjectAsync(group, version, ns, plural, name, cancellationToken: cancellationToken)).ConfigureAwait(false);
+            return;
+        }
+        try { await kubernetes.CustomObjects.PatchNamespacedCustomObjectAsync(new V1Patch(route.ToJsonString(), V1Patch.PatchType.ApplyPatch), group, version, ns, plural, name, fieldManager: OperatorOptions.FieldManager, force: true, cancellationToken: cancellationToken).ConfigureAwait(false); }
+        catch (HttpOperationException ex) when (ex.Response.StatusCode == HttpStatusCode.NotFound)
+        {
+            throw new InvalidOperationException($"The HTTPRoute '{name}' can't be created: the cluster doesn't serve the Gateway API ({group}/{version}). Install its CRDs and a gateway controller, or expose the endpoint with an ingress instead");
+        }
     }
 
     /// <summary>

@@ -55,8 +55,23 @@ public record Workload
     public V1PodDisruptionBudget? PodDisruptionBudget { get; init; }
 
     /// <summary>
-    /// Gets the ingress that exposes the public endpoints of a gateway, if any
+    /// Gets the ingress that exposes the public endpoint of a gateway, if any, named after the workload
     /// </summary>
-    public V1Ingress? Ingress { get; init; }
+    public V1Ingress? PublicIngress { get; init; }
+
+    /// <summary>
+    /// Gets the ingress that exposes the management endpoint of a gateway, if any, named after the workload, suffixed with <c>-management</c>
+    /// </summary>
+    public V1Ingress? ManagementIngress { get; init; }
+
+    /// <summary>
+    /// Gets the Gateway API HTTPRoute that exposes the public endpoint of a gateway, if any, named after the workload
+    /// </summary>
+    public JsonObject? PublicHttpRoute { get; init; }
+
+    /// <summary>
+    /// Gets the Gateway API HTTPRoute that exposes the management endpoint of a gateway, if any, named after the workload, suffixed with <c>-management</c>
+    /// </summary>
+    public JsonObject? ManagementHttpRoute { get; init; }
 
 }
