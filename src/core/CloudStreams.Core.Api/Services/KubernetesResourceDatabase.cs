@@ -69,7 +69,7 @@ public class KubernetesResourceDatabase(ILogger<KubernetesDatabase> logger, IKub
     /// <summary>
     /// Gets the options of the Kubernetes store
     /// </summary>
-    protected KubernetesResourceStoreOptions Options { get; } = options;
+    protected KubernetesResourceStoreOptions StoreOptions { get; } = options;
 
     /// <summary>
     /// Gets the services used to apply patches
@@ -80,21 +80,21 @@ public class KubernetesResourceDatabase(ILogger<KubernetesDatabase> logger, IKub
 
     static bool IsDefinition(string group, string plural) => group == ResourceDefinition.ResourceGroup && plural == ResourceDefinition.ResourcePlural;
 
-    static bool IsNamespace(string group, string plural) => group == NamespaceDefinition.ResourceGroup && plural == NamespaceDefinition.ResourcePlural;
+    static bool IsNamespaceDefinition(string group, string plural) => group == NamespaceDefinition.ResourceGroup && plural == NamespaceDefinition.ResourcePlural;
 
     /// <summary>
     /// Gets the Kubernetes namespace of the specified namespace of Cloud Streams
     /// </summary>
     /// <param name="namespace">The namespace of Cloud Streams</param>
     /// <returns>The name of the Kubernetes namespace, if any</returns>
-    public virtual string? ToKubernetesNamespace(string? @namespace) => string.IsNullOrWhiteSpace(@namespace) ? null : @namespace == Namespace.DefaultNamespaceName ? this.Options.DefaultNamespace : @namespace;
+    public virtual string? ToKubernetesNamespace(string? @namespace) => string.IsNullOrWhiteSpace(@namespace) ? null : @namespace == Namespace.DefaultNamespaceName ? this.StoreOptions.DefaultNamespace : @namespace;
 
     /// <summary>
     /// Gets the namespace of Cloud Streams of the specified Kubernetes namespace
     /// </summary>
     /// <param name="namespace">The name of the Kubernetes namespace</param>
     /// <returns>The namespace of Cloud Streams, if any</returns>
-    public virtual string? FromKubernetesNamespace(string? @namespace) => string.IsNullOrWhiteSpace(@namespace) ? null : @namespace == this.Options.DefaultNamespace ? Namespace.DefaultNamespaceName : @namespace;
+    public virtual string? FromKubernetesNamespace(string? @namespace) => string.IsNullOrWhiteSpace(@namespace) ? null : @namespace == this.StoreOptions.DefaultNamespace ? Namespace.DefaultNamespaceName : @namespace;
 
     IReadOnlyList<string>? _servedNamespaces;
     bool _servedNamespacesResolved;
@@ -108,7 +108,7 @@ public class KubernetesResourceDatabase(ILogger<KubernetesDatabase> logger, IKub
         get
         {
             if (this._servedNamespacesResolved) return this._servedNamespaces;
-            var served = this.Options.Namespaces?.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => this.FromKubernetesNamespace(n.Trim())!).Distinct(StringComparer.Ordinal).ToList();
+            var served = this.StoreOptions.Namespaces?.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => this.FromKubernetesNamespace(n.Trim())!).Distinct(StringComparer.Ordinal).ToList();
             this._servedNamespaces = served?.Count > 0 ? served : null;
             this._servedNamespacesResolved = true;
             return this._servedNamespaces;
@@ -125,7 +125,7 @@ public class KubernetesResourceDatabase(ILogger<KubernetesDatabase> logger, IKub
     /// <summary>
     /// Determines whether the resources of the specified kind are scoped by the cluster rather than by a namespace
     /// </summary>
-    static bool IsClusterScoped(string group, string plural) => IsDefinition(group, plural) || IsNamespace(group, plural)
+    static bool IsClusterScoped(string group, string plural) => IsDefinition(group, plural) || IsNamespaceDefinition(group, plural)
         || CloudStreamsDefaults.Resources.Definitions.AsEnumerable().Any(d => d.Spec.Group == group && d.Spec.Names.Plural == plural && d.Spec.Scope == ResourceScope.Cluster);
 
     /// <summary>
@@ -134,7 +134,7 @@ public class KubernetesResourceDatabase(ILogger<KubernetesDatabase> logger, IKub
     void EnsureServed(string group, string plural, string? name, string? @namespace)
     {
         if (this.ServedNamespaces == null || IsDefinition(group, plural)) return;
-        var served = IsNamespace(group, plural) ? name : @namespace;
+        var served = IsNamespaceDefinition(group, plural) ? name : @namespace;
         if (!this.IsServed(served)) throw new ProblemDetailsException(this.NamespaceNotServed(served!));
     }
 
@@ -170,7 +170,7 @@ public class KubernetesResourceDatabase(ILogger<KubernetesDatabase> logger, IKub
         if (resource.Metadata.Name?.Trim().EndsWith('-') == true) resource.Metadata.Name = $"{resource.Metadata.Name}{Guid.NewGuid().ToString("N")[..15].ToLowerInvariant()}";
         var reference = new ResourceReference(new(group, version, plural), resource.GetName(), @namespace ?? resource.GetNamespace());
         this.EnsureServed(group, plural, reference.Name, reference.Namespace);
-        if (IsNamespace(group, plural)) return await this.CreateNamespaceAsync(resource, reference, dryRun, cancellationToken).ConfigureAwait(false);
+        if (IsNamespaceDefinition(group, plural)) return await this.CreateNamespaceAsync(resource, reference, dryRun, cancellationToken).ConfigureAwait(false);
         var body = this.ToKubernetes(resource, group, version);
         var kubernetesNamespace = this.ToKubernetesNamespace(reference.Namespace);
         var result = await this.RunAsync(() => kubernetesNamespace == null
@@ -185,7 +185,7 @@ public class KubernetesResourceDatabase(ILogger<KubernetesDatabase> logger, IKub
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         if (IsDefinition(group, plural)) return await this.GetDefinitionAsync(name, cancellationToken).ConfigureAwait(false);
         // a namespace the process does not serve does not exist for it
-        if (IsNamespace(group, plural)) return this.IsServed(name) ? await this.GetNamespaceAsync(name, cancellationToken).ConfigureAwait(false) : null;
+        if (IsNamespaceDefinition(group, plural)) return this.IsServed(name) ? await this.GetNamespaceAsync(name, cancellationToken).ConfigureAwait(false) : null;
         this.EnsureServed(group, plural, name, @namespace);
         var node = await this.GetCustomObjectAsync(group, version, plural, name, @namespace, cancellationToken).ConfigureAwait(false);
         return node == null ? null : this.ToResource(node);
@@ -206,7 +206,7 @@ public class KubernetesResourceDatabase(ILogger<KubernetesDatabase> logger, IKub
         string? continuationToken = null;
         do
         {
-            var page = await this.ListPageAsync(group, version, plural, @namespace, labelSelectors, this.Options.PageSize, continuationToken, cancellationToken).ConfigureAwait(false);
+            var page = await this.ListPageAsync(group, version, plural, @namespace, labelSelectors, this.StoreOptions.PageSize, continuationToken, cancellationToken).ConfigureAwait(false);
             foreach (var item in page.Items) yield return item;
             continuationToken = page.Continue;
         }
@@ -222,7 +222,7 @@ public class KubernetesResourceDatabase(ILogger<KubernetesDatabase> logger, IKub
     public override async Task<IResourceWatch> WatchResourcesAsync(string group, string version, string plural, string? @namespace = null, IEnumerable<LabelSelector>? labelSelectors = null, CancellationToken cancellationToken = default)
     {
         var selectors = labelSelectors?.ToList();
-        if (!IsNamespace(group, plural)) this.EnsureServed(group, plural, null, @namespace);
+        if (!IsNamespaceDefinition(group, plural)) this.EnsureServed(group, plural, null, @namespace);
         // the namespaces watched one at a time, with the version each starts from
         var watched = new List<(string? Namespace, string? ResourceVersion)>();
         foreach (var watchedNamespace in this.SpansServedNamespaces(group, plural, @namespace) ? this.ServedNamespaces!.Cast<string?>() : [@namespace])
@@ -284,7 +284,7 @@ public class KubernetesResourceDatabase(ILogger<KubernetesDatabase> logger, IKub
         if (IsDefinition(group, plural)) throw new ProblemDetailsException(DefinitionsAreReadOnly(name));
         this.EnsureServed(group, plural, name, @namespace);
         var resource = await this.GetResourceAsync(group, version, plural, name, @namespace, cancellationToken).ConfigureAwait(false) ?? throw new ProblemDetailsException(ResourceProblemDetails.ResourceNotFound(reference));
-        if (IsNamespace(group, plural))
+        if (IsNamespaceDefinition(group, plural))
         {
             // the Kubernetes namespace is kept, with whatever else it holds: it only stops being a namespace of Cloud Streams
             if (!dryRun) await this.LabelNamespaceAsync(this.ToKubernetesNamespace(name)!, null, reference, cancellationToken).ConfigureAwait(false);
@@ -337,7 +337,7 @@ public class KubernetesResourceDatabase(ILogger<KubernetesDatabase> logger, IKub
             updated.Metadata.ResourceVersion = current.Metadata.ResourceVersion;
             try
             {
-                if (IsNamespace(group, plural)) return await this.WriteNamespaceAsync(updated, reference, dryRun, cancellationToken).ConfigureAwait(false);
+                if (IsNamespaceDefinition(group, plural)) return await this.WriteNamespaceAsync(updated, reference, dryRun, cancellationToken).ConfigureAwait(false);
                 var body = this.ToKubernetes(updated, group, version);
                 var kubernetesNamespace = this.ToKubernetesNamespace(@namespace);
                 var isStatus = subResource == "status";
@@ -406,7 +406,7 @@ public class KubernetesResourceDatabase(ILogger<KubernetesDatabase> logger, IKub
         var labelSelector = labelSelectors == null ? null : string.Join(',', labelSelectors.Select(s => s.ToString()));
         if (string.IsNullOrWhiteSpace(labelSelector)) labelSelector = null;
         if (IsDefinition(group, plural)) return await this.ListDefinitionsAsync(cancellationToken).ConfigureAwait(false);
-        if (IsNamespace(group, plural))
+        if (IsNamespaceDefinition(group, plural))
         {
             if (this.ServedNamespaces != null) return await this.ListServedNamespacesAsync(labelSelectors, cancellationToken).ConfigureAwait(false);
             return await this.ListNamespacesAsync(labelSelector, limit, continuationToken, cancellationToken).ConfigureAwait(false);
@@ -463,8 +463,8 @@ public class KubernetesResourceDatabase(ILogger<KubernetesDatabase> logger, IKub
     async Task<string?> GetCurrentVersionAsync(string group, string version, string plural, string? @namespace, IEnumerable<LabelSelector>? labelSelectors, CancellationToken cancellationToken)
     {
         // the served namespaces are read one by one, which gives no version: that of the list of Kubernetes namespaces is used
-        if (IsNamespace(group, plural) && this.ServedNamespaces != null)
-            return (await this.RunAsync(() => this.Kubernetes.CoreV1.ListNamespaceAsync(labelSelector: $"{this.Options.NamespaceLabel}=true", limit: 1, cancellationToken: cancellationToken), null).ConfigureAwait(false)).Metadata?.ResourceVersion;
+        if (IsNamespaceDefinition(group, plural) && this.ServedNamespaces != null)
+            return (await this.RunAsync(() => this.Kubernetes.CoreV1.ListNamespaceAsync(labelSelector: $"{this.StoreOptions.NamespaceLabel}=true", limit: 1, cancellationToken: cancellationToken), null).ConfigureAwait(false)).Metadata?.ResourceVersion;
         return (await this.ListPageAsync(group, version, plural, @namespace, labelSelectors, 1, null, cancellationToken).ConfigureAwait(false)).ResourceVersion;
     }
 
@@ -489,10 +489,10 @@ public class KubernetesResourceDatabase(ILogger<KubernetesDatabase> logger, IKub
     {
         var labelSelector = labelSelectors == null || labelSelectors.Count == 0 ? null : string.Join(',', labelSelectors.Select(s => s.ToString()));
         var kubernetesNamespace = this.ToKubernetesNamespace(@namespace);
-        var isNamespace = IsNamespace(group, plural);
-        if (isNamespace) labelSelector = string.IsNullOrWhiteSpace(labelSelector) ? $"{this.Options.NamespaceLabel}=true" : $"{this.Options.NamespaceLabel}=true,{labelSelector}";
+        var isNamespace = IsNamespaceDefinition(group, plural);
+        if (isNamespace) labelSelector = string.IsNullOrWhiteSpace(labelSelector) ? $"{this.StoreOptions.NamespaceLabel}=true" : $"{this.StoreOptions.NamespaceLabel}=true,{labelSelector}";
         var failures = 0;
-        var watchTimeout = this.Options.WatchTimeout.HasValue ? (int?)Math.Max(1, (int)this.Options.WatchTimeout.Value.TotalSeconds) : null;
+        var watchTimeout = this.StoreOptions.WatchTimeout.HasValue ? (int?)Math.Max(1, (int)this.StoreOptions.WatchTimeout.Value.TotalSeconds) : null;
         while (!cancellationToken.IsCancellationRequested)
         {
             try
@@ -608,7 +608,7 @@ public class KubernetesResourceDatabase(ILogger<KubernetesDatabase> logger, IKub
     async Task<string> GetKindAsync(string group, string plural, CancellationToken cancellationToken)
     {
         if (IsDefinition(group, plural)) return ResourceDefinition.ResourceKind;
-        if (IsNamespace(group, plural)) return NamespaceDefinition.ResourceKind;
+        if (IsNamespaceDefinition(group, plural)) return NamespaceDefinition.ResourceKind;
         var definition = (ResourceDefinition?)await this.GetDefinitionAsync($"{plural}.{group}", cancellationToken).ConfigureAwait(false);
         return definition?.Spec.Names.Kind ?? plural;
     }
@@ -634,7 +634,7 @@ public class KubernetesResourceDatabase(ILogger<KubernetesDatabase> logger, IKub
 
     async Task<ResourcePage> ListNamespacesAsync(string? labelSelector, int? limit, string? continuationToken, CancellationToken cancellationToken)
     {
-        var selector = string.IsNullOrWhiteSpace(labelSelector) ? $"{this.Options.NamespaceLabel}=true" : $"{this.Options.NamespaceLabel}=true,{labelSelector}";
+        var selector = string.IsNullOrWhiteSpace(labelSelector) ? $"{this.StoreOptions.NamespaceLabel}=true" : $"{this.StoreOptions.NamespaceLabel}=true,{labelSelector}";
         var list = await this.RunAsync(() => this.Kubernetes.CoreV1.ListNamespaceAsync(continueParameter: continuationToken, labelSelector: selector, limit: limit, cancellationToken: cancellationToken), null).ConfigureAwait(false);
         return new([.. list.Items.Select(this.ToNamespace)], string.IsNullOrWhiteSpace(list.Metadata?.ContinueProperty) ? null : list.Metadata.ContinueProperty, list.Metadata?.ResourceVersion);
     }
@@ -671,9 +671,9 @@ public class KubernetesResourceDatabase(ILogger<KubernetesDatabase> logger, IKub
             if (dryRun) return this.ToNamespace(existing);
             return this.ToNamespace(await this.LabelNamespaceAsync(name, resource.Metadata.Labels ?? new Dictionary<string, string>(), reference, cancellationToken).ConfigureAwait(false));
         }
-        if (!this.Options.CreateNamespaces) throw new ProblemDetailsException(new(new Uri("https://cloud-streams.io/problems/namespace-not-found"), "Not Found", (int)HttpStatusCode.NotFound,
+        if (!this.StoreOptions.CreateNamespaces) throw new ProblemDetailsException(new(new Uri("https://cloud-streams.io/problems/namespace-not-found"), "Not Found", (int)HttpStatusCode.NotFound,
             $"The Kubernetes namespace '{name}' does not exist, and Cloud Streams is not configured to create namespaces: create it, then the namespace '{resource.GetName()}'"));
-        var labels = new Dictionary<string, string>(resource.Metadata.Labels ?? new Dictionary<string, string>()) { [this.Options.NamespaceLabel] = "true" };
+        var labels = new Dictionary<string, string>(resource.Metadata.Labels ?? new Dictionary<string, string>()) { [this.StoreOptions.NamespaceLabel] = "true" };
         var created = await this.RunAsync(() => this.Kubernetes.CoreV1.CreateNamespaceAsync(new V1Namespace() { Metadata = new() { Name = name, Labels = labels, Annotations = resource.Metadata.Annotations } }, dryRun ? DryRunAll : null, cancellationToken: cancellationToken), reference).ConfigureAwait(false);
         return this.ToNamespace(created);
     }
@@ -685,11 +685,11 @@ public class KubernetesResourceDatabase(ILogger<KubernetesDatabase> logger, IKub
     {
         var patch = new JsonObject() { ["metadata"] = new JsonObject() { ["labels"] = new JsonObject() } };
         var patchedLabels = patch["metadata"]!["labels"]!.AsObject();
-        if (labels == null) patchedLabels[this.Options.NamespaceLabel] = null;
+        if (labels == null) patchedLabels[this.StoreOptions.NamespaceLabel] = null;
         else
         {
             foreach (var (key, value) in labels) patchedLabels[key] = value;
-            patchedLabels[this.Options.NamespaceLabel] = "true";
+            patchedLabels[this.StoreOptions.NamespaceLabel] = "true";
         }
         return await this.RunAsync(() => this.Kubernetes.CoreV1.PatchNamespaceAsync(new V1Patch(patch.ToJsonString(), V1Patch.PatchType.MergePatch), name, cancellationToken: cancellationToken), reference).ConfigureAwait(false);
     }
@@ -702,17 +702,17 @@ public class KubernetesResourceDatabase(ILogger<KubernetesDatabase> logger, IKub
         var name = this.ToKubernetesNamespace(updated.GetName())!;
         var current = await this.ReadKubernetesNamespaceAsync(name, cancellationToken).ConfigureAwait(false) ?? throw new ProblemDetailsException(ResourceProblemDetails.ResourceNotFound(reference));
         if (current.Metadata.ResourceVersion != updated.Metadata.ResourceVersion) throw new ProblemDetailsException(ResourceProblemDetails.ResourceOptimisticConcurrencyCheckFailed(reference, updated.Metadata.ResourceVersion!, current.Metadata.ResourceVersion));
-        current.Metadata.Labels = new Dictionary<string, string>(updated.Metadata.Labels ?? new Dictionary<string, string>()) { [this.Options.NamespaceLabel] = "true" };
+        current.Metadata.Labels = new Dictionary<string, string>(updated.Metadata.Labels ?? new Dictionary<string, string>()) { [this.StoreOptions.NamespaceLabel] = "true" };
         current.Metadata.Annotations = updated.Metadata.Annotations == null ? null : new Dictionary<string, string>(updated.Metadata.Annotations);
         var result = await this.RunAsync(() => this.Kubernetes.CoreV1.ReplaceNamespaceAsync(current, name, dryRun ? DryRunAll : null, cancellationToken: cancellationToken), reference).ConfigureAwait(false);
         return this.ToNamespace(result);
     }
 
-    bool IsEnabled(V1Namespace kubernetesNamespace) => kubernetesNamespace.Metadata?.Labels?.TryGetValue(this.Options.NamespaceLabel, out var value) == true && string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
+    bool IsEnabled(V1Namespace kubernetesNamespace) => kubernetesNamespace.Metadata?.Labels?.TryGetValue(this.StoreOptions.NamespaceLabel, out var value) == true && string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
 
     Resource ToNamespace(V1Namespace kubernetesNamespace)
     {
-        var labels = kubernetesNamespace.Metadata.Labels?.Where(l => l.Key != this.Options.NamespaceLabel && !l.Key.StartsWith("kubernetes.io/", StringComparison.Ordinal)).ToDictionary(l => l.Key, l => l.Value);
+        var labels = kubernetesNamespace.Metadata.Labels?.Where(l => l.Key != this.StoreOptions.NamespaceLabel && !l.Key.StartsWith("kubernetes.io/", StringComparison.Ordinal)).ToDictionary(l => l.Key, l => l.Value);
         var resource = new Namespace()
         {
             Metadata = new()

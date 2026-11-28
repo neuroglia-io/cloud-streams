@@ -26,7 +26,7 @@ namespace CloudStreams.UnitTests.Cases.Operator;
 public class WorkloadFactoryTests
 {
 
-    static readonly Dictionary<string, byte[]> Connections = new() { ["eventstore"] = "esdb://eventstore:2113"u8.ToArray(), ["redis"] = "redis:6379"u8.ToArray() };
+    static readonly Dictionary<string, byte[]> Connections = new() { ["kurrentdb"] = "kurrentdb://kurrentdb:2113"u8.ToArray(), ["redis"] = "redis:6379"u8.ToArray() };
 
     static WorkloadFactory CreateFactory(OperatorOptions? options = null) => new(options ?? new OperatorOptions() { Instance = "cs" }, new KubernetesResourceStoreOptions() { DefaultNamespace = "cloud-streams" });
 
@@ -68,7 +68,7 @@ public class WorkloadFactoryTests
         Assert.Equal("tenant-a", env["CloudStreams__Resources__Kubernetes__Namespaces__0"].Value);
         Assert.Equal("false", env["CloudStreams__Resources__Kubernetes__CreateNamespaces"].Value);
         Assert.Equal("false", env["ManagementApi__Enabled"].Value);
-        Assert.Equal(("orders-gateway-connections", "eventstore"), (env["ConnectionStrings__eventstore"].ValueFrom.SecretKeyRef.Name, env["ConnectionStrings__eventstore"].ValueFrom.SecretKeyRef.Key));
+        Assert.Equal(("orders-gateway-connections", "kurrentdb"), (env["ConnectionStrings__kurrentdb"].ValueFrom.SecretKeyRef.Name, env["ConnectionStrings__kurrentdb"].ValueFrom.SecretKeyRef.Key));
     }
 
     [Fact]

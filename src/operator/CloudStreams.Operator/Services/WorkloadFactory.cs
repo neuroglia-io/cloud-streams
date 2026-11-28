@@ -99,7 +99,7 @@ public class WorkloadFactory(OperatorOptions options, KubernetesResourceStoreOpt
     /// Builds the objects of the workload of the specified resource
     /// </summary>
     /// <param name="resource">The gateway or the broker to build the workload of</param>
-    /// <param name="connections">The connection strings the workload reads, keyed by name: 'eventstore' and 'redis'</param>
+    /// <param name="connections">The connection strings the workload reads, keyed by name: 'kurrentdb' and 'redis'</param>
     /// <returns>A new <see cref="Workload"/></returns>
     public virtual Workload Create(ManagedResource resource, IDictionary<string, byte[]> connections)
     {
@@ -258,7 +258,7 @@ public class WorkloadFactory(OperatorOptions options, KubernetesResourceStoreOpt
             new("ASPNETCORE_HTTP_PORTS", defaults.Port.ToString()),
             new(resource.Kind.EnvironmentVariable("NAME"), resource.Name),
             new(resource.Kind.EnvironmentVariable("NAMESPACE"), @namespace),
-            new("ConnectionStrings__eventstore", valueFrom: new() { SecretKeyRef = new("eventstore", connectionsName) }),
+            new("ConnectionStrings__kurrentdb", valueFrom: new() { SecretKeyRef = new("kurrentdb", connectionsName) }),
             new("ConnectionStrings__redis", valueFrom: new() { SecretKeyRef = new("redis", connectionsName) }),
             // the workload stores resources as custom resources, and only serves the namespace of its resource, where it is granted rights (see #282)
             new("CloudStreams__Resources__Store", ResourceStoreType.Kubernetes),

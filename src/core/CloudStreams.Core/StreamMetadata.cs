@@ -57,7 +57,7 @@ public record StreamMetadata
 /// <summary>
 /// Represents the retention policy of the cloud event stream: events older than <see cref="MaxAge"/>, or beyond the <see cref="MaxCount"/> most recent ones, expire (see #206)
 /// </summary>
-/// <remarks>Expired events can no longer be read, by subscriptions or otherwise, and are removed from disk when EventStoreDB is scavenged</remarks>
+/// <remarks>Expired events can no longer be read, by subscriptions or otherwise, and are removed from disk when KurrentDB is scavenged</remarks>
 [DataContract]
 public record StreamRetention
 {

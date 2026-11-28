@@ -1,34 +1,34 @@
-# EventStoreDB and Redis for a disposable cluster, e.g. kind, which the end-to-end tests of the Kubernetes mode install the chart on.
+# KurrentDB and Redis for a disposable cluster, e.g. kind, which the end-to-end tests of the Kubernetes mode install the chart on.
 # Neither is persistent nor secured: never use them beyond tests
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: eventstore
+  name: kurrentdb
   labels:
-    app: eventstore
+    app: kurrentdb
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: eventstore
+      app: kurrentdb
   template:
     metadata:
       labels:
-        app: eventstore
+        app: kurrentdb
     spec:
-      # Kubernetes would inject EVENTSTORE_SERVICE_PORT and the like for the 'eventstore' service, which EventStoreDB refuses as unknown options
+      # Kubernetes would inject KURRENTDB_SERVICE_PORT and the like for the 'kurrentdb' service, which KurrentDB refuses as unknown options
       enableServiceLinks: false
       containers:
-        - name: eventstore
-          image: eventstore/eventstore:24.10.6
+        - name: kurrentdb
+          image: kurrentplatform/kurrentdb:26.0
           env:
-            - name: EVENTSTORE_INSECURE
+            - name: KURRENTDB_INSECURE
               value: "true"
-            - name: EVENTSTORE_MEM_DB
+            - name: KURRENTDB_MEM_DB
               value: "true"
-            - name: EVENTSTORE_RUN_PROJECTIONS
+            - name: KURRENTDB_RUN_PROJECTIONS
               value: all
-            - name: EVENTSTORE_START_STANDARD_PROJECTIONS
+            - name: KURRENTDB_START_STANDARD_PROJECTIONS
               value: "true"
           ports:
             - containerPort: 2113
@@ -41,10 +41,10 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: eventstore
+  name: kurrentdb
 spec:
   selector:
-    app: eventstore
+    app: kurrentdb
   ports:
     - port: 2113
 ---

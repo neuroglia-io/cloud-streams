@@ -236,7 +236,7 @@ public class WorkloadReconciler(ILogger<WorkloadReconciler> logger, OperatorLead
     {
         var connections = new Dictionary<string, byte[]>()
         {
-            ["eventstore"] = await this.ReadSecretKeyAsync(this.Options.EventStore, cancellationToken).ConfigureAwait(false),
+            ["kurrentdb"] = await this.ReadSecretKeyAsync(this.Options.KurrentDB, cancellationToken).ConfigureAwait(false),
             ["redis"] = await this.ReadSecretKeyAsync(this.Options.Redis, cancellationToken).ConfigureAwait(false)
         };
         var workload = factory.Create(resource, connections);

@@ -91,25 +91,25 @@ Navigate to the resulting `/cloud-streams/` directory, then run the following co
 docker compose -f "deployments/docker-compose/docker-compose.yml" up --build
 ```
 
-This development stack authenticates nothing, and runs EventStoreDB without TLS. To run it secured, add the secure overlay:
-- EventStoreDB runs over TLS, with certificates generated on first start, and requires credentials.
+This development stack authenticates nothing, and runs KurrentDB without TLS. To run it secured, add the secure overlay:
+- KurrentDB runs over TLS, with certificates generated on first start, and requires credentials.
 - Users sign in to the dashboard through Keycloak, at `http://localhost:8180`, as the `demo` user.
 - Publishers must send an `X-Api-Key` header.
 
 The overlay reads its secrets from the environment, and never stores them in the repository:
 
 ```shell
-export EVENTSTORE_ADMIN_PASSWORD=... KEYCLOAK_ADMIN_PASSWORD=... CLOUDSTREAMS_DEMO_PASSWORD=... CLOUDSTREAMS_INGESTION_API_KEY=...
+export KURRENTDB_ADMIN_PASSWORD=... KEYCLOAK_ADMIN_PASSWORD=... CLOUDSTREAMS_DEMO_PASSWORD=... CLOUDSTREAMS_INGESTION_API_KEY=...
 docker compose -f "deployments/docker-compose/docker-compose.yml" -f "deployments/docker-compose/docker-compose.secure.yml" up --build
 ```
 
 #### Kubernetes
 
-A Helm chart, published with every release, deploys gateways and brokers. EventStoreDB and Redis are not part of it: point it at existing ones.
+A Helm chart, published with every release, deploys gateways and brokers. KurrentDB and Redis are not part of it: point it at existing ones.
 
 ```shell
 helm install cloud-streams oci://ghcr.io/neuroglia-io/charts/cloud-streams --version <release> \
-  --set eventstore.connectionString='esdb://eventstore:2113?tls=false' \
+  --set kurrentdb.connectionString='kurrentdb://kurrentdb:2113?tls=false' \
   --set redis.connectionString='redis:6379' \
   --set gateway.managementApi.port=8081
 ```
@@ -117,13 +117,32 @@ helm install cloud-streams oci://ghcr.io/neuroglia-io/charts/cloud-streams --ver
 - **Kubernetes mode:** with `resources.store=kubernetes`, resources are Kubernetes custom resources, and an operator deploys gateways and brokers from them (see [Kubernetes-native mode](#kubernetes-native-mode)). The settings below describe the default, Redis mode.
 - **Defaults:** 2 replicas of each, non-root containers listening on 8080, pod disruption budgets, and probes on `/healthz/live` and `/healthz`.
 - **Namespaces:** by default, one gateway and one broker serve the `default` namespace. `gateways` and `brokers` list instead the gateways and brokers to deploy, each with its `name` and `namespace`, and any setting of `gateway` or `broker` to override, e.g. `gateways: [ { name: orders, namespace: tenant-a, replicaCount: 3 } ]` (see [Namespaces](#namespaces)). Each gets its own deployment, service and pod disruption budget, named `<release>-cloud-streams-gateway-<namespace>-<name>`.
-- **Connection strings:** they are kept in a secret. Pass `eventstore.existingSecret` and `redis.existingSecret` to use secrets of your own instead.
+- **Connection strings:** they are kept in a secret. Pass `kurrentdb.existingSecret` and `redis.existingSecret` to use secrets of your own instead.
 - **Management API:** `gateway.managementApi.port` serves the management API and the dashboard on a port of their own. `gateway.ingress` then exposes only the public endpoints, and `gateway.managementIngress` exposes the management port, e.g. on an internal ingress class.
 - **Retention:** `retention.maxAge` and `retention.maxCount` set the policy described under [Retention](#retention).
 - **Other settings**, such as authentication, are environment variables, set with `gateway.env` and `broker.env`, e.g. `{ name: Authentication__Dashboard__Enabled, value: "true" }`.
 - **Secrets** of authenticated endpoints are read by the providers `secrets.providers` lists (see [Transports](#transports)). `secrets.files` mounts Kubernetes secrets for the `file` provider. `secrets.kubernetes.rbac` lets the `kubernetes` provider read the release namespace's secrets. `secrets.vault` configures the `vault` provider. `secrets.sharedWith` lists the namespaces that may read shared secrets. Pods only mount their service account token when a provider needs it.
 
 See [values.yaml](deployments/helm/cloud-streams/values.yaml) for every setting.
+
+#### Upgrading from EventStoreDB
+
+EventStoreDB was renamed KurrentDB. Cloud Streams now uses the KurrentDB client, and is tested against KurrentDB 26.0.
+
+**Breaking changes:** the settings are renamed after it. Their values can stay as they are: the client accepts `esdb://` connection strings as well as `kurrentdb://` ones.
+
+| Before | Now |
+|---|---|
+| `ConnectionStrings:eventstore` (`ConnectionStrings__eventstore`) | `ConnectionStrings:kurrentdb` (`ConnectionStrings__kurrentdb`) |
+| chart values `eventstore.connectionString`, `eventstore.existingSecret` and `eventstore.existingSecretKey` | `kurrentdb.connectionString`, `kurrentdb.existingSecret` and `kurrentdb.existingSecretKey`, whose default is now `kurrentdb` |
+| the `eventstore` key of the operator's connections secret | `kurrentdb` |
+| the `eventstore` health check, in `/healthz` | `kurrentdb` |
+
+**Moving the data:** KurrentDB 26.0 opens an EventStoreDB 24.10 database as it is, but:
+
+- **Ownership:** its image runs as uid `1001`, while EventStoreDB's ran as `1000`. Give the data to `1001` first, e.g. with `chown -R 1001:1001`, or with `fsGroup: 1001` on Kubernetes. Otherwise KurrentDB can't open it and, rather than failing, logs that access was denied and starts an empty database inside its container.
+- **Location:** it reads its data from `/var/lib/kurrentdb` instead of `/var/lib/eventstore`.
+- **Options:** environment variables take the `KURRENTDB_` prefix instead of `EVENTSTORE_`.
 
 Now that everything is up and running, you can start publishing cloud events using POST requests on the gateway's ingestion endpoint, at `http://localhost:8080/api/events/pub`:
 
@@ -191,14 +210,14 @@ Resources are stored in Redis by default, which lets Cloud Streams run anywhere.
 | Operator (`cloud-streams-operator` image) | the chart, 2 replicas | deploys a gateway or a broker from its resource, reports its conditions, and validates resources with an admission webhook. One replica, elected with a `Lease`, reconciles; every replica serves the webhook |
 | API | the chart | a gateway that serves the management API and the dashboard, for every namespace or for those of `api.namespaces` |
 | Gateways and brokers | the operator, from their resources | each runs in the Kubernetes namespace of its resource, with rights in that namespace only |
-| EventStoreDB and Redis | you | Redis still holds the partition index, the deduplication keys, the rate limits and the leases of the subscriptions |
+| KurrentDB and Redis | you | Redis still holds the partition index, the deduplication keys, the rate limits and the leases of the subscriptions |
 
 **Installation.** Kubernetes 1.30 or later is required.
 
 ```shell
 helm install cloud-streams oci://ghcr.io/neuroglia-io/charts/cloud-streams --version <release> -n cloud-streams --create-namespace \
   --set resources.store=kubernetes \
-  --set eventstore.connectionString='esdb://eventstore:2113?tls=false' \
+  --set kurrentdb.connectionString='kurrentdb://kurrentdb:2113?tls=false' \
   --set redis.connectionString='redis:6379' \
   --set gateways[0].name=orders,gateways[0].namespace=tenant-a \
   --set brokers[0].name=orders,brokers[0].namespace=tenant-a
@@ -551,7 +570,7 @@ Shared secrets are only readable by the namespaces `CloudStreams:Secrets:SharedW
 **Upgrading** from a version without namespaces is automatic, but changes a few things:
 
 - Every existing resource is moved to the `default` namespace at startup, and the resource definitions are updated.
-- New projections index events by namespace (`cloud_events_by_namespace` and `cloud_events_by_namespaced_*`), and partitions by type and correlation id no longer rely on EventStoreDB's `$by_event_type` and `$by_correlation_id` system projections. The `cloud_events_by_source`, `cloud_events_by_subject` and `cloud_events_by_causation_id` projections are no longer used, and can be stopped and deleted from EventStoreDB.
+- New projections index events by namespace (`cloud_events_by_namespace` and `cloud_events_by_namespaced_*`), and partitions by type and correlation id no longer rely on KurrentDB's `$by_event_type` and `$by_correlation_id` system projections. The `cloud_events_by_source`, `cloud_events_by_subject` and `cloud_events_by_causation_id` projections are no longer used, and can be stopped and deleted from KurrentDB.
 - Events published before the upgrade have no `$namespace` metadata, and belong to the `default` namespace. They are only indexed by the new projections once these reach them, which may take a while on a large stream.
 - A subscription without partition now consumes `$by-namespace-{namespace}` rather than the whole stream, and partition streams are renamed: offsets recorded in `status.stream.ackedOffset` refer to the old streams. Replay subscriptions that track an offset, or recreate them with the offset to start from.
 - Dead letter streams are named after the namespace and name of their subscription.
@@ -963,7 +982,7 @@ The broker patches a subscription's status against the latest version it knows o
 
 `GET /api/core/v1/cloud-events/partitions/{type}` lists the ids of the partitions of a type (`by-source`, `by-type`, `by-subject`, `by-correlation-id`, `by-causation-id`), sorted case-insensitively, page by page (`maxResults`, up to 1000, and `continuationToken`), optionally filtered by a case-insensitive `prefix`. Partitions belong to a namespace: `namespace` selects it, `default` if omitted.
 
-Partition ids are kept in an index in Redis, updated as events are ingested, so that listing and searching them never loads them all. Earlier versions listed them with EventStoreDB projections, whose state grows with every partition until it reaches EventStoreDB's maximum projection state size. On upgrade, the index is backfilled once from those projections, which are no longer used afterwards: the `cloud_events_partition_*` projections can then be stopped and deleted from EventStoreDB.
+Partition ids are kept in an index in Redis, updated as events are ingested, so that listing and searching them never loads them all. Earlier versions listed them with KurrentDB projections, whose state grows with every partition until it reaches KurrentDB's maximum projection state size. On upgrade, the index is backfilled once from those projections, which are no longer used afterwards: the `cloud_events_partition_*` projections can then be stopped and deleted from KurrentDB.
 
 ### Retention
 
@@ -975,10 +994,10 @@ Retention:                       # e.g. Retention__MaxAge=P30D
   MaxCount: 1000000
 ```
 
-- **How it's applied.** Gateways apply the policy at startup, as EventStoreDB's `$maxAge` and `$maxCount` metadata of the `cloud-events` stream, and EventStoreDB enforces it.
+- **How it's applied.** Gateways apply the policy at startup, as KurrentDB's `$maxAge` and `$maxCount` metadata of the `cloud-events` stream, and KurrentDB enforces it.
   - The policy belongs to the stream, which every gateway shares: configure the same one on every gateway.
   - An application without a policy leaves the current one as it is. Setting both values to `0` removes it.
-- **Expired events** can no longer be read, by subscriptions or otherwise, and are removed from disk when EventStoreDB is scavenged. Until then, loosening the policy makes them readable again.
+- **Expired events** can no longer be read, by subscriptions or otherwise, and are removed from disk when KurrentDB is scavenged. Until then, loosening the policy makes them readable again.
 - **Partitions** skip the events that expired.
 - **Offsets** don't change: the stream's metadata (`GET /api/core/v1/cloud-events/stream`) reports the policy and `firstOffset`, the offset of the first event retained. Partitions report their own `firstOffset`.
 - **Subscriptions behind the retained range** never receive the events that expired. They resume with the first one retained:
@@ -1023,7 +1042,7 @@ The details of an event show its data as indented JSON, as text, or, for binary 
 - **Overview.** The home page shows:
   - the events recorded per hour over the last 24 hours;
   - subscriptions by status and subscriber state, and those needing attention;
-  - the health of gateways, brokers, and the dependencies of the gateway serving the dashboard (Redis, EventStoreDB, the projections and admission control);
+  - the health of gateways, brokers, and the dependencies of the gateway serving the dashboard (Redis, KurrentDB, the projections and admission control);
   - the most active sources and types among the latest events.
 
   It refreshes every 30 seconds. The activity comes from `GET /api/core/v1/cloud-events/stream/activity?period=PT24H&buckets=24&sampleSize=500`, which counts the events of each slice of the period with a binary search on the stream's timestamps, so it costs a few dozen reads per slice whatever the stream's size.
@@ -1043,7 +1062,7 @@ Gateways, brokers and the API expose two health endpoints, suited to liveness an
 | Endpoint | Checks | Status |
 |---|---|---|
 | `/healthz/live` | none: the process is alive | always `200` |
-| `/healthz` | Redis, EventStoreDB, the projections Cloud Streams relies on and, on gateways, whether the admission configuration has been loaded | `503` if any check is unhealthy |
+| `/healthz` | Redis, KurrentDB, the projections Cloud Streams relies on and, on gateways, whether the admission configuration has been loaded | `503` if any check is unhealthy |
 
 When the dashboard requires users to sign in, anonymous callers of `/healthz` only get the overall status, without the details of each check.
 

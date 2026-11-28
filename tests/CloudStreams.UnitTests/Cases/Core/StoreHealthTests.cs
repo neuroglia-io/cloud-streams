@@ -60,7 +60,7 @@ public class StoreHealthTests
     [Fact]
     public async Task A_Projection_Reported_As_Not_Found_Should_Be_Created()
     {
-        // arrange - EventStoreDB reports a missing projection with a 'NotFound' RpcException rather than with a null status
+        // arrange - KurrentDB reports a missing projection with a 'NotFound' RpcException rather than with a null status
         var manager = Substitute.For<IProjectionManager>();
         manager.GetStatusAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(call => Task.FromException<IProjectionStatus?>(new Grpc.Core.RpcException(new Grpc.Core.Status(Grpc.Core.StatusCode.NotFound, $"Projection '{call.ArgAt<string>(0)}' not found"))));
@@ -169,7 +169,7 @@ public class StoreHealthTests
         eventStore.GetStreamMetadataAsync(Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(Task.FromException<StreamMetadata>(new InvalidOperationException("unreachable")));
 
         // act
-        var result = await new EventStoreHealthCheck(eventStore).CheckHealthAsync(new());
+        var result = await new KurrentDBHealthCheck(eventStore).CheckHealthAsync(new());
 
         // assert
         Assert.Equal(HealthStatus.Unhealthy, result.Status);

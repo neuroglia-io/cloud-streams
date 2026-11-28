@@ -23,7 +23,7 @@ namespace CloudStreams.Core.Api.Services;
 /// <param name="logger">The service used to perform logging</param>
 /// <param name="options">The options used to configure the retention policy</param>
 /// <param name="store">The service used to set the retention policy of the cloud event stream</param>
-/// <remarks>Applying the policy is retried until it succeeds, since EventStoreDB may not be reachable yet</remarks>
+/// <remarks>Applying the policy is retried until it succeeds, since KurrentDB may not be reachable yet</remarks>
 public class StreamRetentionInitializer(ILogger<StreamRetentionInitializer> logger, IOptions<RetentionOptions> options, IStreamRetentionStore store)
     : BackgroundService
 {

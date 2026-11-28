@@ -19,7 +19,7 @@ using CloudStreams.Core.Api.HealthChecks;
 using CloudStreams.Core.Application;
 using CloudStreams.Core.Application.Commands.Resources;
 using CloudStreams.Core.Application.Services;
-using EventStore.Client.Extensions.OpenTelemetry;
+using KurrentDB.Client.Extensions.OpenTelemetry;
 using FluentValidation;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.ResponseCompression;
@@ -66,7 +66,7 @@ public class CloudStreamsApplicationBuilder
     /// <param name="logging">The service used to configure and build logging</param>
     public CloudStreamsApplicationBuilder(ConfigurationManager configuration, IHostEnvironment environment, IServiceCollection services, ILoggingBuilder logging)
     {
-        var esdbConnectionString = configuration.GetConnectionString("eventstore")!;
+        var kurrentDBConnectionString = configuration.GetConnectionString("kurrentdb")!;
         var redisConnectionString = configuration.GetConnectionString("redis")!;
         this.Configuration = configuration;
         this.Environment = environment;
@@ -100,11 +100,11 @@ public class CloudStreamsApplicationBuilder
         //this.Services.AddPlugin<IEventStore>();
         //this.Services.AddPlugin<IProjectionManager>();
         //this.Services.AddPlugin<IDatabase>();
-        this.Services.AddEventStoreClient(esdbConnectionString);
-        this.Services.AddEventStorePersistentSubscriptionsClient(esdbConnectionString);
-        this.Services.AddEventStoreProjectionManagementClient(esdbConnectionString);
-        this.Services.AddEsdbEventStore();
-        this.Services.AddEsdbProjectionManager();
+        this.Services.AddKurrentDBClient(kurrentDBConnectionString);
+        this.Services.AddKurrentDBPersistentSubscriptionsClient(kurrentDBConnectionString);
+        this.Services.AddKurrentDBProjectionManagementClient(kurrentDBConnectionString);
+        this.Services.AddKurrentDBEventStore();
+        this.Services.AddKurrentDBProjectionManager();
         this.Services.TryAddSingleton<StackExchange.Redis.IConnectionMultiplexer>(_ =>
         {
             var options = StackExchange.Redis.ConfigurationOptions.Parse(redisConnectionString);
@@ -137,12 +137,12 @@ public class CloudStreamsApplicationBuilder
         // a single process at a time monitors the health of each gateway and broker (see #180)
         this.Services.TryAddSingleton<IHealthMonitorLeaseManager, RedisHealthMonitorLeaseManager>();
         this.Services.AddSingleton<IPartitionIndex, RedisPartitionIndex>();
-        // the retention policy of the stream is applied at startup, and EventStoreDB enforces it (see #206)
+        // the retention policy of the stream is applied at startup, and KurrentDB enforces it (see #206)
         var retention = new RetentionOptions();
         configuration.GetSection(RetentionOptions.ConfigurationSection).Bind(retention);
         retention.GetPolicy();
         this.Services.Configure<RetentionOptions>(configuration.GetSection(RetentionOptions.ConfigurationSection));
-        this.Services.AddSingleton<IStreamRetentionStore, EsdbStreamRetentionStore>();
+        this.Services.AddSingleton<IStreamRetentionStore, KurrentDBStreamRetentionStore>();
         this.Services.AddHostedService<StreamRetentionInitializer>();
         this.Services.AddSingleton<CloudEventStore>();
         this.Services.AddSingleton<ICloudEventStore>(provider => provider.GetRequiredService<CloudEventStore>());
@@ -318,7 +318,7 @@ public class CloudStreamsApplicationBuilder
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation()
                 .AddRedisInstrumentation()
-                .AddEventStoreClientInstrumentation()
+                .AddKurrentDBClientInstrumentation()
                 .AddOtlpExporter();
         });
         telemetry = telemetry.WithMetrics(builder =>
