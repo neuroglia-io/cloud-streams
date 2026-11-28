@@ -330,7 +330,7 @@ kubectl -n orders patch subscription billing --type merge -p '{"spec":{"suspende
    ```
 
    The resources of the `default` namespace go to `--default-namespace`, which must be the chart's `resources.kubernetes.defaultNamespace`, by default the release's namespace.
-4. Upgrade the release with `resources.store=kubernetes`. The operator then deploys the gateways and brokers of the copied resources: the chart no longer does.
+4. Upgrade the release with `resources.store=kubernetes`. The operator then deploys the gateways and brokers of the copied resources: the chart no longer does. In Redis mode, they're marked as deployed outside the operator (`cloud-streams.io/workload: external`): the copy drops that annotation.
 
 **Limits.**
 - **Management port:** the gateways the operator deploys serve the management API on their single port, when it's enabled.

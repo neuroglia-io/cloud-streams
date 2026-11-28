@@ -87,6 +87,14 @@ public class RedisMigration(ILogger<RedisMigration> logger, IDatabase source, ID
         var node = JsonNode.Parse(serializer.SerializeToText((object)resource))!.AsObject();
         var metadata = node["metadata"]!.AsObject();
         foreach (var field in metadata.Select(f => f.Key).Where(k => k is not ("name" or "namespace" or "labels" or "annotations")).ToList()) metadata.Remove(field);
+        // in Redis mode, the gateways and brokers the chart deploys register themselves as external workloads. In Kubernetes mode, the operator deploys them: copied
+        // as they are, they would be left to a chart that no longer deploys them
+        var isWorkload = definition.Plural == Gateway.ResourceDefinition.Plural || definition.Plural == Broker.ResourceDefinition.Plural;
+        if (isWorkload && metadata["annotations"] is JsonObject annotations && annotations.Remove(CloudStreamsDefaults.Resources.WorkloadAnnotation))
+        {
+            if (annotations.Count == 0) metadata.Remove("annotations");
+            logger.LogInformation("The {resource} was deployed outside the operator, which will deploy it once copied", description);
+        }
         var status = node["status"]?.DeepClone();
         node.Remove("status");
         var isNamespace = definition.Plural == NamespaceDefinition.ResourcePlural;
