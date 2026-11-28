@@ -25,7 +25,6 @@ CLEANUP=${CLEANUP:-false}
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 chart="$root/deployments/helm/cloud-streams"
-version=$(grep -o '<Version>[^<]*' "$root/src/core/CloudStreams.Core/CloudStreams.Core.csproj" | cut -d'>' -f2)
 gateway="$RELEASE-cloud-streams-gateway"
 broker="$RELEASE-cloud-streams-broker"
 kinds="brokers feeds gateways schemas sinks subscriptions"
@@ -34,6 +33,12 @@ k() { kubectl --context "$CONTEXT" "$@"; }
 h() { helm --kube-context "$CONTEXT" "$@"; }
 step() { echo; echo "=== $*"; }
 fail() { echo "FAILED: $*" >&2; exit 1; }
+# a command that fails without saying why, e.g. in a pipeline, still tells where
+trap 'echo "FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
+
+# the version the operator stamps the CustomResourceDefinitions with, which CloudStreams.Core generates
+version=$(sed -n 's|.*<VersionPrefix>\(.*\)</VersionPrefix>.*|\1|p' "$root/src/core/CloudStreams.Core/CloudStreams.Core.csproj")
+[ -n "$version" ] || fail "the version of CloudStreams.Core couldn't be read"
 
 cleanup() {
   [ "$CLEANUP" = "true" ] || return 0
