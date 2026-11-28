@@ -316,13 +316,13 @@ kubectl -n orders patch subscription billing --type merge -p '{"spec":{"suspende
 - **Installation:** `helm install` installs them. `helm upgrade` doesn't update them, so the operator does:
   - **Upgrades:** its leader applies the definitions of its version when it starts leading, with server-side apply, so upgrading the operator upgrades them, whichever tool deploys it. Gateways, brokers and declared resources are only reconciled once they're applied, so that no field is pruned.
   - **Versions:** each definition carries the version that applied it, in its `cloud-streams.io/version` annotation. A definition applied by a newer version is kept as it is, so that an older operator, e.g. of another release in the cluster, never removes its fields.
-  - **Rights:** the operator may get, create and patch the six definitions of Cloud Streams, and no other. On a cluster where it may not, set `operator.manageCustomResourceDefinitions=false`, and have an administrator run `kubectl apply --server-side -f deployments/helm/cloud-streams/crds` on every upgrade.
+  - **Rights:** the operator may get, create and patch the six definitions of Cloud Streams, and no other. On a cluster where it may not, set `operator.manageCustomResourceDefinitions=false`, and have an administrator run `kubectl apply --server-side --force-conflicts -f deployments/helm/cloud-streams/crds` on every upgrade.
   - **Redis mode:** there's no operator to update them, and nothing uses them: on a cluster where you may not create CRDs, install with `--skip-crds`.
 - **Startup check:** gateways, brokers and the API never create nor update them, and fail at startup if they aren't installed.
 - **Schemas:** Kubernetes only accepts structural schemas. Fields that can be an address or an object, such as endpoints and feeds, are kept as they are by Kubernetes, and checked by the validators of Cloud Streams. The API and the dashboard keep serving the richer definitions.
 
 **From the Redis mode.** The operator's image copies the namespaces and the resources of Redis into Kubernetes, with their status, so that subscriptions resume from their offsets:
-1. Install the CRDs: `kubectl apply --server-side -f deployments/helm/cloud-streams/crds`.
+1. Install the CRDs: `kubectl apply --server-side --force-conflicts -f deployments/helm/cloud-streams/crds`.
 2. Scale the brokers to 0, so that no offset moves during the copy.
 3. Copy the resources, with a kubeconfig whose user may create namespaces and the resources of Cloud Streams. `--dry-run` only tells what would be copied, and resources that already exist are skipped, so the copy may be run again:
 

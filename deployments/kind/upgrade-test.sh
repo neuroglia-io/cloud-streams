@@ -158,7 +158,8 @@ else
   # the brokers are stopped, so that no offset moves during the copy, and the CustomResourceDefinitions of the new version installed first
   k scale deployment "$broker" -n "$NAMESPACE" --replicas=0
   k rollout status deployment "$broker" -n "$NAMESPACE" --timeout=2m
-  k apply --server-side -f "$chart/crds" > /dev/null
+  # Helm installed them with server-side apply too: the new version takes their fields over
+  k apply --server-side --force-conflicts -f "$chart/crds" > /dev/null
   # the copy runs in the cluster, with a service account allowed to create namespaces and resources, as a kubeconfig's user would be
   k create serviceaccount cloud-streams-upgrade-test -n "$NAMESPACE" --dry-run=client -o yaml | k apply -f - > /dev/null
   k create clusterrolebinding cloud-streams-upgrade-test --clusterrole=cluster-admin --serviceaccount="$NAMESPACE:cloud-streams-upgrade-test" --dry-run=client -o yaml | k apply -f - > /dev/null

@@ -45,7 +45,7 @@ operator:
   replicaCount: 2
   port: 8080
   # the operator installs and updates the CustomResourceDefinitions of Cloud Streams, which `helm upgrade` leaves as they are: it needs the right to create
-  # and patch them, and only them. Turn it off where only administrators may, and apply them with `kubectl apply --server-side -f crds` on every upgrade
+  # and patch them, and only them. Turn it off where only administrators may, and apply them with `kubectl apply --server-side --force-conflicts -f crds` on every upgrade
   manageCustomResourceDefinitions: true
   # the defaults of the workloads the operator deploys, which the 'workload' of a gateway's or a broker's spec overrides, except the image, the environment
   # and the security contexts, which only these values set
