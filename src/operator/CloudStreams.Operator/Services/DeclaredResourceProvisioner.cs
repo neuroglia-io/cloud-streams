@@ -32,13 +32,15 @@ namespace CloudStreams.Operator.Services;
 /// <param name="webhook">The admission webhook, which validates the declared resources before they're created</param>
 /// <param name="store">The options of the Kubernetes store of resources</param>
 /// <param name="options">The options of the operator</param>
-public class DeclaredResourceProvisioner(ILogger<DeclaredResourceProvisioner> logger, OperatorLeadership leadership, IKubernetes kubernetes, AdmissionWebhook webhook, KubernetesResourceStoreOptions store, IOptions<OperatorOptions> options)
+/// <param name="definitions">The service that installs the CustomResourceDefinitions, which the resources are only created once it has</param>
+public class DeclaredResourceProvisioner(ILogger<DeclaredResourceProvisioner> logger, OperatorLeadership leadership, IKubernetes kubernetes, AdmissionWebhook webhook, KubernetesResourceStoreOptions store, IOptions<OperatorOptions> options, CustomResourceDefinitionInstaller definitions)
     : LeaderService(logger, leadership)
 {
 
     /// <inheritdoc/>
     protected override async Task RunAsLeaderAsync(CancellationToken cancellationToken)
     {
+        await definitions.WaitUntilInstalledAsync(cancellationToken).ConfigureAwait(false);
         var path = options.Value.DeclaredResourcesPath;
         if (string.IsNullOrWhiteSpace(path)) return;
         if (!File.Exists(path))

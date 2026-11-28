@@ -51,6 +51,8 @@ builder.Services.AddSingleton<AdmissionWebhook>();
 
 builder.Services.AddSingleton<OperatorLeadership>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<OperatorLeadership>());
+builder.Services.AddSingleton<CustomResourceDefinitionInstaller>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<CustomResourceDefinitionInstaller>());
 builder.Services.AddSingleton(provider => new WorkloadFactory(provider.GetRequiredService<IOptions<OperatorOptions>>().Value, resourceStore.Kubernetes));
 builder.Services.AddHostedService<WorkloadReconciler>();
 builder.Services.AddHostedService<DeclaredResourceProvisioner>();

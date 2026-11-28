@@ -45,6 +45,7 @@
     "KurrentDB" (dict "Name" (.Values.kurrentdb.existingSecret | default $connections) "Key" (ternary .Values.kurrentdb.existingSecretKey "kurrentdb" (ne .Values.kurrentdb.existingSecret "")))
     "Redis" (dict "Name" (.Values.redis.existingSecret | default $connections) "Key" (ternary .Values.redis.existingSecretKey "redis" (ne .Values.redis.existingSecret "")))
     "DeclaredResourcesPath" "/etc/cloud-streams/operator/resources.json"
+    "ManageCustomResourceDefinitions" .Values.operator.manageCustomResourceDefinitions
     "Gateway" $workloads.gateway
     "Broker" $workloads.broker
     "SharedSecrets" (dict

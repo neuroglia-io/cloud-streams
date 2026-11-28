@@ -62,6 +62,12 @@ public class OperatorOptions
     public virtual string? DeclaredResourcesPath { get; set; }
 
     /// <summary>
+    /// Gets/sets a boolean indicating whether the operator installs and updates the CustomResourceDefinitions of Cloud Streams, which requires the right to
+    /// create and patch them. When it doesn't, the cluster's administrators apply them
+    /// </summary>
+    public virtual bool ManageCustomResourceDefinitions { get; set; } = true;
+
+    /// <summary>
     /// Gets/sets the options of the gateways' workloads
     /// </summary>
     public virtual GatewayWorkloadOptions Gateway { get; set; } = new() { Image = "ghcr.io/neuroglia-io/cloud-streams-gateway:latest" };

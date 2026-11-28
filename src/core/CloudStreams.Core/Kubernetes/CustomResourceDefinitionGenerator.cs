@@ -76,7 +76,13 @@ public static class CustomResourceDefinitionGenerator
     /// Generates the CustomResourceDefinitions of every resource of Cloud Streams
     /// </summary>
     /// <returns>The name of each definition's file, e.g. <c>subscriptions.cloud-streams.io.yaml</c>, and its YAML</returns>
-    public static IEnumerable<(string FileName, string Yaml)> GenerateAll()
+    public static IEnumerable<(string FileName, string Yaml)> GenerateAll() => GenerateAllDefinitions().Select(definition => ($"{definition["metadata"]!["name"]!.GetValue<string>()}.yaml", ToYaml(definition)));
+
+    /// <summary>
+    /// Generates the CustomResourceDefinitions of every resource of Cloud Streams, as the objects the Kubernetes API accepts
+    /// </summary>
+    /// <returns>The CustomResourceDefinition of each resource, in the order of their names</returns>
+    public static IEnumerable<JsonObject> GenerateAllDefinitions()
     {
         var assembly = typeof(CustomResourceDefinitionGenerator).Assembly;
         var prefix = $"{typeof(Resources.Subscription).Namespace}.";
@@ -84,10 +90,14 @@ public static class CustomResourceDefinitionGenerator
         {
             using var stream = assembly.GetManifestResourceStream(name)!;
             using var reader = new StreamReader(stream);
-            var definition = Generate(reader.ReadToEnd());
-            yield return ($"{definition["metadata"]!["name"]!.GetValue<string>()}.yaml", ToYaml(definition));
+            yield return Generate(reader.ReadToEnd());
         }
     }
+
+    /// <summary>
+    /// Gets the version of Cloud Streams whose definitions are generated, e.g. <c>0.90.0</c>
+    /// </summary>
+    public static string Version { get; } = typeof(CustomResourceDefinitionGenerator).Assembly.GetName().Version is { } version ? $"{version.Major}.{version.Minor}.{version.Build}" : "0.0.0";
 
     /// <summary>
     /// Generates the CustomResourceDefinition of the specified resource definition
