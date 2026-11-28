@@ -33,6 +33,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using StackExchange.Redis;
 using Testcontainers.K3s;
+using GatewayResource = CloudStreams.Core.Resources.Gateway;
 using Testcontainers.Redis;
 using Xunit;
 
@@ -417,6 +418,9 @@ public sealed class KubernetesResourceDatabaseTests(KubernetesResourceDatabaseTe
             new() { Phase = SubscriptionStatusPhase.Active, Stream = new() { AckedOffset = 42 } });
         await redis.CreateResourceAsync(delivered, Group, Version, Plural, "migrated");
         await redis.CreateResourceAsync(NewSubscription("of-the-default-namespace"), Group, Version, Plural, Namespace.DefaultNamespaceName);
+        // a gateway the chart deploys in Redis mode, which registers itself as an external workload
+        var external = new Dictionary<string, string>() { [CloudStreamsDefaults.Resources.WorkloadAnnotation] = CloudStreamsDefaults.Resources.ExternalWorkload, ["team"] = "orders" };
+        await redis.CreateResourceAsync(new GatewayResource(new() { Name = "orders", Namespace = "migrated", Annotations = external }, new()), GatewayResource.ResourceDefinition.Group, GatewayResource.ResourceDefinition.Version, GatewayResource.ResourceDefinition.Plural, "migrated");
         var migration = new RedisMigration(NullLogger<RedisMigration>.Instance, redis, this._database, JsonSerializer.Default);
 
         // act
@@ -433,9 +437,13 @@ public sealed class KubernetesResourceDatabaseTests(KubernetesResourceDatabaseTe
         Assert.NotNull(await this._kubernetes.CustomObjects.GetNamespacedCustomObjectAsync(Group, Version, KubernetesDefaultNamespace, Plural, "of-the-default-namespace"));
         var labelled = await this._kubernetes.CoreV1.ReadNamespaceAsync("migrated");
         Assert.Equal("true", labelled.Metadata.Labels["cloud-streams.io/enabled"]);
+        // the operator deploys the copied gateway: it no longer says that something else deploys it, and keeps its other annotations
+        var gateway = (await this._database.GetResourceAsync(GatewayResource.ResourceDefinition.Group, GatewayResource.ResourceDefinition.Version, GatewayResource.ResourceDefinition.Plural, "orders", "migrated"))!;
+        Assert.False(gateway.Metadata.Annotations?.ContainsKey(CloudStreamsDefaults.Resources.WorkloadAnnotation) ?? false);
+        Assert.Equal("orders", gateway.Metadata.Annotations?["team"]);
         // a dry run copies nothing, and a migration may be run again: what was copied is skipped
         Assert.Equal(first.Copied, dryRun.Copied);
-        Assert.Equal(4, first.Copied);
+        Assert.Equal(5, first.Copied);
         Assert.Equal(0, second.Copied);
         Assert.Equal(first.Copied + first.Existing, second.Existing);
     }

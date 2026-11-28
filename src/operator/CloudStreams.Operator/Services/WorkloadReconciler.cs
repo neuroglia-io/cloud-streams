@@ -27,7 +27,8 @@ namespace CloudStreams.Operator.Services;
 /// <param name="serializer">The service used to serialize and deserialize JSON</param>
 /// <param name="factory">The service used to build the objects of workloads</param>
 /// <param name="options">The options of the operator</param>
-public class WorkloadReconciler(ILogger<WorkloadReconciler> logger, OperatorLeadership leadership, IKubernetes kubernetes, IJsonSerializer serializer, WorkloadFactory factory, IOptions<OperatorOptions> options)
+/// <param name="definitions">The service that installs the CustomResourceDefinitions, which the statuses are only written once it has</param>
+public class WorkloadReconciler(ILogger<WorkloadReconciler> logger, OperatorLeadership leadership, IKubernetes kubernetes, IJsonSerializer serializer, WorkloadFactory factory, IOptions<OperatorOptions> options, CustomResourceDefinitionInstaller definitions)
     : LeaderService(logger, leadership)
 {
 
@@ -44,6 +45,7 @@ public class WorkloadReconciler(ILogger<WorkloadReconciler> logger, OperatorLead
     /// <inheritdoc/>
     protected override async Task RunAsLeaderAsync(CancellationToken cancellationToken)
     {
+        await definitions.WaitUntilInstalledAsync(cancellationToken).ConfigureAwait(false);
         this._pending.Clear();
         this._queue = Channel.CreateUnbounded<string>();
         var tasks = new List<Task> { this.ProcessQueueAsync(cancellationToken), this.ResyncAsync(cancellationToken), this.WatchDeploymentsAsync(cancellationToken) };

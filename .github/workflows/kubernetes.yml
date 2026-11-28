@@ -1,7 +1,8 @@
 name: Kubernetes mode
 
 # Installs the chart in Kubernetes mode on a kind cluster, with the images of the commit, then deploys a gateway, a broker and a subscription with kubectl,
-# publishes events and checks that they are delivered, and that the admission webhook refuses an invalid resource (see #283)
+# publishes events and checks that they are delivered, and that the admission webhook refuses an invalid resource (see #283). It also upgrades the latest
+# release to the commit, in Kubernetes mode and from the Redis mode
 on:
   pull_request:
     paths:
@@ -9,6 +10,7 @@ on:
       - 'deployments/kind/**'
       - 'src/operator/**'
       - 'src/core/CloudStreams.Core/Resources/**'
+      - 'src/core/CloudStreams.Core/Kubernetes/**'
       - 'src/core/CloudStreams.Core.Api/Configuration/ResourceStoreOptions.cs'
       - 'src/core/CloudStreams.Core.Api/Services/Kubernetes*'
       - '.github/workflows/kubernetes.yml'
@@ -186,6 +188,54 @@ jobs:
         run: |
           kubectl get all,gateways,brokers,subscriptions -A || true
           kubectl describe gateways,brokers -A || true
+          # 'kubectl logs' reads one namespace at a time: the pods of each component are listed across namespaces first
           for selector in app.kubernetes.io/component=operator app.kubernetes.io/component=gateway app.kubernetes.io/component=broker; do
-            kubectl logs -A -l $selector --tail=300 --prefix || true
+            kubectl get pods -A -l $selector -o jsonpath='{range .items[*]}{.metadata.namespace} {.metadata.name}{"\n"}{end}' | while read -r namespace pod; do
+              echo "--- $namespace/$pod"
+              kubectl logs -n "$namespace" "$pod" --all-containers --tail=300 || true
+            done
           done
+
+  # Upgrades the latest release to the chart and the images of the commit, in both modes: see deployments/kind/upgrade-test.sh
+  upgrade:
+    name: Upgrade from the latest release (${{ matrix.mode }} mode)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [ kubernetes, redis ]
+    env:
+      TAG: e2e
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the images
+        run: |
+          set -euo pipefail
+          docker build -q -f src/gateway/CloudStreams.Gateway.Api/Dockerfile -t ghcr.io/neuroglia-io/cloud-streams-gateway:$TAG .
+          docker build -q -f src/broker/CloudStreams.Broker.Api/Dockerfile -t ghcr.io/neuroglia-io/cloud-streams-broker:$TAG .
+          docker build -q -f src/operator/CloudStreams.Operator/Dockerfile -t ghcr.io/neuroglia-io/cloud-streams-operator:$TAG .
+
+      - name: Create the cluster
+        uses: helm/kind-action@v1
+        with:
+          node_image: kindest/node:v1.31.4
+          cluster_name: cloud-streams
+
+      - name: Setup Helm
+        uses: azure/setup-helm@v4
+
+      - name: Load the images
+        run: |
+          for component in gateway broker operator; do kind load docker-image ghcr.io/neuroglia-io/cloud-streams-$component:$TAG --name cloud-streams; done
+
+      - name: Upgrade
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ matrix.mode }}
+          CONTEXT: kind-cloud-streams
+        run: |
+          set -euo pipefail
+          export PREVIOUS=$(gh release view --repo ${{ github.repository }} --json tagName --jq '.tagName | ltrimstr("v")')
+          bash deployments/kind/upgrade-test.sh

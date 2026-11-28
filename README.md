@@ -206,7 +206,7 @@ Resources are stored in Redis by default, which lets Cloud Streams run anywhere.
 
 | Component | Deployed by | Role |
 |---|---|---|
-| CustomResourceDefinitions | the chart's `crds/` | the kinds of Cloud Streams: gateways, brokers, subscriptions, sinks, feeds and schemas |
+| CustomResourceDefinitions | the chart's `crds/`, then the operator | the kinds of Cloud Streams: gateways, brokers, subscriptions, sinks, feeds and schemas |
 | Operator (`cloud-streams-operator` image) | the chart, 2 replicas | deploys a gateway or a broker from its resource, reports its conditions, and validates resources with an admission webhook. One replica, elected with a `Lease`, reconciles; every replica serves the webhook |
 | API | the chart | a gateway that serves the management API and the dashboard, for every namespace or for those of `api.namespaces` |
 | Gateways and brokers | the operator, from their resources | each runs in the Kubernetes namespace of its resource, with rights in that namespace only |
@@ -311,8 +311,12 @@ kubectl -n orders patch subscription billing --type merge -p '{"spec":{"suspende
 
 **CustomResourceDefinitions.**
 - **Source:** they're generated from the definitions of Cloud Streams, and shipped in the chart's `crds/` directory. A test fails if they drift from the definitions. `CLOUDSTREAMS_UPDATE_CRDS=true dotnet test --filter CustomResourceDefinitionTests` regenerates them.
-- **Installation:** `helm install` installs them, but `helm upgrade` doesn't update them: run `kubectl apply --server-side -f deployments/helm/cloud-streams/crds` when you upgrade. On a cluster where you may not create CRDs, use `--skip-crds` in Redis mode, or have an administrator apply them.
-- **Startup check:** the applications never create nor update them, and fail at startup if they aren't installed.
+- **Installation:** `helm install` installs them. `helm upgrade` doesn't update them, so the operator does:
+  - **Upgrades:** its leader applies the definitions of its version when it starts leading, with server-side apply, so upgrading the operator upgrades them, whichever tool deploys it. Gateways, brokers and declared resources are only reconciled once they're applied, so that no field is pruned.
+  - **Versions:** each definition carries the version that applied it, in its `cloud-streams.io/version` annotation. A definition applied by a newer version is kept as it is, so that an older operator, e.g. of another release in the cluster, never removes its fields.
+  - **Rights:** the operator may get, create and patch the six definitions of Cloud Streams, and no other. On a cluster where it may not, set `operator.manageCustomResourceDefinitions=false`, and have an administrator run `kubectl apply --server-side -f deployments/helm/cloud-streams/crds` on every upgrade.
+  - **Redis mode:** there's no operator to update them, and nothing uses them: on a cluster where you may not create CRDs, install with `--skip-crds`.
+- **Startup check:** gateways, brokers and the API never create nor update them, and fail at startup if they aren't installed.
 - **Schemas:** Kubernetes only accepts structural schemas. Fields that can be an address or an object, such as endpoints and feeds, are kept as they are by Kubernetes, and checked by the validators of Cloud Streams. The API and the dashboard keep serving the richer definitions.
 
 **From the Redis mode.** The operator's image copies the namespaces and the resources of Redis into Kubernetes, with their status, so that subscriptions resume from their offsets:
@@ -326,7 +330,7 @@ kubectl -n orders patch subscription billing --type merge -p '{"spec":{"suspende
    ```
 
    The resources of the `default` namespace go to `--default-namespace`, which must be the chart's `resources.kubernetes.defaultNamespace`, by default the release's namespace.
-4. Upgrade the release with `resources.store=kubernetes`. The operator then deploys the gateways and brokers of the copied resources: the chart no longer does.
+4. Upgrade the release with `resources.store=kubernetes`. The operator then deploys the gateways and brokers of the copied resources: the chart no longer does. In Redis mode, they're marked as deployed outside the operator (`cloud-streams.io/workload: external`): the copy drops that annotation.
 
 **Limits.**
 - **Management port:** the gateways the operator deploys serve the management API on their single port, when it's enabled.
