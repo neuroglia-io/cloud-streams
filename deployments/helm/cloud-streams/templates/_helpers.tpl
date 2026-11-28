@@ -103,11 +103,11 @@ cloud-streams.io/{{ $.component }}: {{ . | quote }}
 
 {{/* The environment variables shared by the gateway and the broker */}}
 {{- define "cloud-streams.commonEnv" -}}
-- name: ConnectionStrings__eventstore
+- name: ConnectionStrings__kurrentdb
   valueFrom:
     secretKeyRef:
-      name: {{ .Values.eventstore.existingSecret | default (include "cloud-streams.secretName" .) }}
-      key: {{ if .Values.eventstore.existingSecret }}{{ .Values.eventstore.existingSecretKey }}{{ else }}eventstore{{ end }}
+      name: {{ .Values.kurrentdb.existingSecret | default (include "cloud-streams.secretName" .) }}
+      key: {{ if .Values.kurrentdb.existingSecret }}{{ .Values.kurrentdb.existingSecretKey }}{{ else }}kurrentdb{{ end }}
 - name: ConnectionStrings__redis
   valueFrom:
     secretKeyRef:

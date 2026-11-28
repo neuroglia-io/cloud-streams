@@ -1,22 +1,21 @@
-# A local Cloud Streams stack: a gateway (with the dashboard, on http://localhost:8080), a broker, EventStoreDB, Redis and Grafana's OpenTelemetry stack.
+# A local Cloud Streams stack: a gateway (with the dashboard, on http://localhost:8080), a broker, KurrentDB, Redis and Grafana's OpenTelemetry stack.
 #
 #   docker compose up --build
 #
-# This stack is meant for development: EventStoreDB runs without TLS, and nothing is authenticated. To run it secured (EventStoreDB over TLS, users signing in to the
+# This stack is meant for development: KurrentDB runs without TLS, and nothing is authenticated. To run it secured (KurrentDB over TLS, users signing in to the
 # dashboard with Keycloak, and publishers presenting an API key), add the secure overlay:
 #
 #   docker compose -f docker-compose.yml -f docker-compose.secure.yml up --build
 
 services:
 
-  eventstore:
-    image: eventstore/eventstore:24.10.6
+  kurrentdb:
+    image: kurrentplatform/kurrentdb:26.0
     environment:
-      EVENTSTORE_INSECURE: "true"
-      EVENTSTORE_HTTP_PORT: 2113
-      EVENTSTORE_ENABLE_ATOM_PUB_OVER_HTTP: "true"
-      EVENTSTORE_RUN_PROJECTIONS: all
-      EVENTSTORE_START_STANDARD_PROJECTIONS: "true"
+      KURRENTDB_INSECURE: "true"
+      KURRENTDB_ENABLE_ATOM_PUB_OVER_HTTP: "true"
+      KURRENTDB_RUN_PROJECTIONS: all
+      KURRENTDB_START_STANDARD_PROJECTIONS: "true"
     ports:
       - 2113:2113
     healthcheck:
@@ -52,7 +51,7 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_HTTP_PORTS: 80
       CONNECTIONSTRINGS__REDIS: ${REDIS_URI}
-      CONNECTIONSTRINGS__EVENTSTORE: ${EVENTSTORE_URI}
+      CONNECTIONSTRINGS__KURRENTDB: ${KURRENTDB_URI}
       CLOUDSTREAMS_GATEWAY_NAME: gateway-1
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTLP_EXPORTER_ENDPOINT}
     volumes:
@@ -60,7 +59,7 @@ services:
     ports:
       - 8080:80
     depends_on:
-      eventstore:
+      kurrentdb:
         condition: service_healthy
       redis:
         condition: service_healthy
@@ -76,11 +75,11 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_HTTP_PORTS: 80
       CONNECTIONSTRINGS__REDIS: ${REDIS_URI}
-      CONNECTIONSTRINGS__EVENTSTORE: ${EVENTSTORE_URI}
+      CONNECTIONSTRINGS__KURRENTDB: ${KURRENTDB_URI}
       CLOUDSTREAMS_BROKER_NAME: broker-1
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTLP_EXPORTER_ENDPOINT}
     depends_on:
-      eventstore:
+      kurrentdb:
         condition: service_healthy
       redis:
         condition: service_healthy

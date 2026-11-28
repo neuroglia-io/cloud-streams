@@ -31,7 +31,7 @@ using Xunit;
 namespace CloudStreams.IntegrationTests;
 
 /// <summary>
-/// Runs a complete Cloud Streams deployment for the end-to-end tests: EventStoreDB and Redis in containers, and a gateway and a broker started from their build
+/// Runs a complete Cloud Streams deployment for the end-to-end tests: KurrentDB and Redis in containers, and a gateway and a broker started from their build
 /// output, as they are in production, plus a subscriber the tests control
 /// </summary>
 /// <remarks>
@@ -41,7 +41,7 @@ public sealed class CloudStreamsFixture
     : IAsyncLifetime
 {
 
-    const string EventStoreImage = "eventstore/eventstore:24.10.6";
+    const string KurrentDBImage = "kurrentplatform/kurrentdb:26.0";
     const string RedisImage = "redis:7.4-alpine";
     const string KafkaImage = "confluentinc/cp-kafka:7.9.2";
     const string RabbitMqImage = "rabbitmq:4.1-alpine";
@@ -61,10 +61,10 @@ public sealed class CloudStreamsFixture
     const string RabbitMqPassword = "e2e-secret";
 
     readonly RedisContainer _redis = new RedisBuilder(RedisImage).Build();
-    readonly IContainer _eventStore = new ContainerBuilder(EventStoreImage)
-        .WithEnvironment("EVENTSTORE_INSECURE", "true")
-        .WithEnvironment("EVENTSTORE_RUN_PROJECTIONS", "All")
-        .WithEnvironment("EVENTSTORE_START_STANDARD_PROJECTIONS", "true")
+    readonly IContainer _kurrentDB = new ContainerBuilder(KurrentDBImage)
+        .WithEnvironment("KURRENTDB_INSECURE", "true")
+        .WithEnvironment("KURRENTDB_RUN_PROJECTIONS", "All")
+        .WithEnvironment("KURRENTDB_START_STANDARD_PROJECTIONS", "true")
         .WithPortBinding(2113, true)
         .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(request => request.ForPort(2113).ForPath("/health/live").ForStatusCode(HttpStatusCode.NoContent)))
         .Build();
@@ -134,7 +134,7 @@ public sealed class CloudStreamsFixture
     {
         // a container that never becomes ready fails the run, rather than hanging it
         using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-        await Task.WhenAll(this._redis.StartAsync(startup.Token), this._eventStore.StartAsync(startup.Token), this._kafka.StartAsync(startup.Token), this._rabbitMq.StartAsync(startup.Token), this._nats.StartAsync(startup.Token), this._vault.StartAsync(startup.Token), this.Subscriber.StartAsync());
+        await Task.WhenAll(this._redis.StartAsync(startup.Token), this._kurrentDB.StartAsync(startup.Token), this._kafka.StartAsync(startup.Token), this._rabbitMq.StartAsync(startup.Token), this._nats.StartAsync(startup.Token), this._vault.StartAsync(startup.Token), this.Subscriber.StartAsync());
         this.VaultUri = new($"http://{this._vault.Hostname}:{this._vault.GetMappedPublicPort(8200)}/");
         var bootstrapAddress = this._kafka.GetBootstrapAddress();
         this.KafkaServer = new Uri(bootstrapAddress.Contains("://") ? bootstrapAddress : $"kafka://{bootstrapAddress}").Authority;
@@ -143,7 +143,7 @@ public sealed class CloudStreamsFixture
         var environment = new Dictionary<string, string>()
         {
             ["ASPNETCORE_ENVIRONMENT"] = "Development",
-            ["ConnectionStrings__eventstore"] = $"esdb://{this._eventStore.Hostname}:{this._eventStore.GetMappedPublicPort(2113)}?tls=false",
+            ["ConnectionStrings__kurrentdb"] = $"kurrentdb://{this._kurrentDB.Hostname}:{this._kurrentDB.GetMappedPublicPort(2113)}?tls=false",
             ["ConnectionStrings__redis"] = this._redis.GetConnectionString(),
             // secrets are read from the environment, and from Vault (see #218)
             [$"CLOUDSTREAMS_SECRETS__{RabbitMqSecret.ToUpperInvariant()}__USERNAME"] = RabbitMqUser,
@@ -175,7 +175,7 @@ public sealed class CloudStreamsFixture
         foreach (var process in this._processes) process.Dispose();
         this.Gateway?.Dispose();
         await this.Subscriber.DisposeAsync();
-        await Task.WhenAll(this._redis.DisposeAsync().AsTask(), this._eventStore.DisposeAsync().AsTask(), this._kafka.DisposeAsync().AsTask(), this._rabbitMq.DisposeAsync().AsTask(), this._nats.DisposeAsync().AsTask(), this._vault.DisposeAsync().AsTask());
+        await Task.WhenAll(this._redis.DisposeAsync().AsTask(), this._kurrentDB.DisposeAsync().AsTask(), this._kafka.DisposeAsync().AsTask(), this._rabbitMq.DisposeAsync().AsTask(), this._nats.DisposeAsync().AsTask(), this._vault.DisposeAsync().AsTask());
     }
 
     /// <summary>
@@ -186,7 +186,7 @@ public sealed class CloudStreamsFixture
     /// <param name="count">The amount of cloud events to wait for</param>
     /// <returns>A new awaitable <see cref="Task"/></returns>
     /// <remarks>
-    /// Partitions are filled by an EventStoreDB projection, which lags behind the ingestion of cloud events, the more so as the machine is busy: a test that reads a
+    /// Partitions are filled by an KurrentDB projection, which lags behind the ingestion of cloud events, the more so as the machine is busy: a test that reads a
     /// partition, or that resolves a position in it, right after publishing must wait for the projection to catch up
     /// </remarks>
     public async Task WaitForPartitionAsync(CloudEventPartitionType type, string id, int count)

@@ -17,7 +17,7 @@ using System.Text.Json.Nodes;
 namespace CloudStreams.Dashboard.Services;
 
 /// <summary>
-/// Represents the outcome of one of the health checks of the gateway that serves the dashboard: Redis, EventStoreDB or the partition projections
+/// Represents the outcome of one of the health checks of the gateway that serves the dashboard: Redis, KurrentDB or the partition projections
 /// </summary>
 /// <param name="Name">The name of the check</param>
 /// <param name="Status">The status the check reported</param>

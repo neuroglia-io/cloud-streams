@@ -51,11 +51,11 @@ jobs:
         run: |
           for component in gateway broker operator; do kind load docker-image ghcr.io/neuroglia-io/cloud-streams-$component:$TAG --name cloud-streams; done
 
-      - name: Install EventStoreDB and Redis
+      - name: Install KurrentDB and Redis
         run: |
           kubectl create namespace $NAMESPACE
           kubectl apply -n $NAMESPACE -f deployments/kind/dependencies.yaml
-          kubectl rollout status -n $NAMESPACE deployment/eventstore --timeout=5m
+          kubectl rollout status -n $NAMESPACE deployment/kurrentdb --timeout=5m
           kubectl rollout status -n $NAMESPACE deployment/redis --timeout=5m
 
       - name: Install the chart in Kubernetes mode
@@ -63,7 +63,7 @@ jobs:
           helm install $RELEASE deployments/helm/cloud-streams -n $NAMESPACE --wait --timeout 10m \
             --set image.tag=$TAG \
             --set resources.store=kubernetes \
-            --set eventstore.connectionString="esdb://eventstore.$NAMESPACE.svc:2113?tls=false" \
+            --set kurrentdb.connectionString="kurrentdb://kurrentdb.$NAMESPACE.svc:2113?tls=false" \
             --set redis.connectionString="redis.$NAMESPACE.svc:6379" \
             --set operator.replicaCount=2 \
             --set api.replicaCount=1 \

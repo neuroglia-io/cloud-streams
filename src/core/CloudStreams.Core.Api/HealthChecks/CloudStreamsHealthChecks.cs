@@ -27,7 +27,7 @@ namespace CloudStreams.Core.Api.HealthChecks;
 /// <remarks>
 /// <para>
 /// <c>/healthz/live</c> tells whether the process is alive, and runs no check. <c>/healthz</c> tells whether the application is ready to serve: it checks Redis,
-/// EventStoreDB, the projections Cloud Streams relies on and, on gateways, whether the admission configuration has been loaded, and answers <c>503</c> if any of them
+/// KurrentDB, the projections Cloud Streams relies on and, on gateways, whether the admission configuration has been loaded, and answers <c>503</c> if any of them
 /// is unhealthy (see #201).
 /// </para>
 /// <para>
@@ -56,7 +56,7 @@ public static class CloudStreamsHealthChecks
     {
         return healthChecks
             .AddCheck<RedisHealthCheck>("redis")
-            .AddCheck<EventStoreHealthCheck>("eventstore")
+            .AddCheck<KurrentDBHealthCheck>("kurrentdb")
             .AddCheck<ProjectionsHealthCheck>("projections");
     }
 
@@ -132,10 +132,10 @@ public class RedisHealthCheck(IServiceProvider serviceProvider, IConfiguration c
 }
 
 /// <summary>
-/// Represents the health check of the EventStoreDB database that stores cloud events
+/// Represents the health check of the KurrentDB database that stores cloud events
 /// </summary>
 /// <param name="eventStore">The service used to store cloud events</param>
-public class EventStoreHealthCheck(ICloudEventStore eventStore)
+public class KurrentDBHealthCheck(ICloudEventStore eventStore)
     : IHealthCheck
 {
 
@@ -151,7 +151,7 @@ public class EventStoreHealthCheck(ICloudEventStore eventStore)
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            return HealthCheckResult.Unhealthy("EventStoreDB is unreachable", ex);
+            return HealthCheckResult.Unhealthy("KurrentDB is unreachable", ex);
         }
     }
 

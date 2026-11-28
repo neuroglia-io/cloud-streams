@@ -42,7 +42,7 @@
   "Operator" (dict
     "Instance" $fullname
     "Namespace" .Release.Namespace
-    "EventStore" (dict "Name" (.Values.eventstore.existingSecret | default $connections) "Key" (ternary .Values.eventstore.existingSecretKey "eventstore" (ne .Values.eventstore.existingSecret "")))
+    "KurrentDB" (dict "Name" (.Values.kurrentdb.existingSecret | default $connections) "Key" (ternary .Values.kurrentdb.existingSecretKey "kurrentdb" (ne .Values.kurrentdb.existingSecret "")))
     "Redis" (dict "Name" (.Values.redis.existingSecret | default $connections) "Key" (ternary .Values.redis.existingSecretKey "redis" (ne .Values.redis.existingSecret "")))
     "DeclaredResourcesPath" "/etc/cloud-streams/operator/resources.json"
     "Gateway" $workloads.gateway

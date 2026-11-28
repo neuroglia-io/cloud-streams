@@ -61,7 +61,7 @@ public class CoordinationTests
     {
         var factory = new WorkloadFactory(new OperatorOptions() { Instance = "cs", Namespace = "cloud-streams" }, new KubernetesResourceStoreOptions() { DefaultNamespace = "cloud-streams" });
         var resource = new ManagedResource() { Kind = WorkloadKind.Broker, Name = "orders", Namespace = "tenant-a", Uid = "uid" };
-        var env = factory.Create(resource, new Dictionary<string, byte[]>() { ["eventstore"] = [], ["redis"] = [] }).Deployment.Spec.Template.Spec.Containers.Single().Env.ToDictionary(e => e.Name);
+        var env = factory.Create(resource, new Dictionary<string, byte[]>() { ["kurrentdb"] = [], ["redis"] = [] }).Deployment.Spec.Template.Spec.Containers.Single().Env.ToDictionary(e => e.Name);
         Assert.Equal("true", env["CloudStreams__Secrets__Kubernetes__NamespacedSecrets"].Value);
         Assert.Equal("cloud-streams", env["CloudStreams__Secrets__Kubernetes__Namespace"].Value);
         Assert.Equal("cloud-streams", env["CloudStreams__Secrets__Kubernetes__DefaultNamespace"].Value);

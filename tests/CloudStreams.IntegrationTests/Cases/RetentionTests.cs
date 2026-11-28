@@ -27,8 +27,8 @@ using Xunit;
 namespace CloudStreams.IntegrationTests.Cases;
 
 /// <summary>
-/// Verifies the retention policy of the cloud event stream against EventStoreDB (see #206). The policy applies to the whole stream, so these tests have an
-/// EventStoreDB of their own, rather than sharing the one of the other tests
+/// Verifies the retention policy of the cloud event stream against KurrentDB (see #206). The policy applies to the whole stream, so these tests have an
+/// KurrentDB of their own, rather than sharing the one of the other tests
 /// </summary>
 public sealed class RetentionTests
     : IAsyncLifetime
@@ -36,10 +36,10 @@ public sealed class RetentionTests
 
     static readonly Uri Source = new("https://retention.cloud-streams.io");
 
-    readonly IContainer _eventStore = new ContainerBuilder("eventstore/eventstore:24.10.6")
-        .WithEnvironment("EVENTSTORE_INSECURE", "true")
-        .WithEnvironment("EVENTSTORE_RUN_PROJECTIONS", "All")
-        .WithEnvironment("EVENTSTORE_START_STANDARD_PROJECTIONS", "true")
+    readonly IContainer _kurrentDB = new ContainerBuilder("kurrentplatform/kurrentdb:26.0")
+        .WithEnvironment("KURRENTDB_INSECURE", "true")
+        .WithEnvironment("KURRENTDB_RUN_PROJECTIONS", "All")
+        .WithEnvironment("KURRENTDB_START_STANDARD_PROJECTIONS", "true")
         .WithPortBinding(2113, true)
         .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(request => request.ForPort(2113).ForPath("/health/live").ForStatusCode(HttpStatusCode.NoContent)))
         .Build();
@@ -50,17 +50,17 @@ public sealed class RetentionTests
     public async Task InitializeAsync()
     {
         using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-        await this._eventStore.StartAsync(startup.Token);
-        var connectionString = $"esdb://{this._eventStore.Hostname}:{this._eventStore.GetMappedPublicPort(2113)}?tls=false";
+        await this._kurrentDB.StartAsync(startup.Token);
+        var connectionString = $"kurrentdb://{this._kurrentDB.Hostname}:{this._kurrentDB.GetMappedPublicPort(2113)}?tls=false";
         var services = new ServiceCollection().AddLogging();
         services.AddSerialization();
         services.AddJsonSerializer();
-        services.AddEventStoreClient(connectionString);
-        services.AddEventStorePersistentSubscriptionsClient(connectionString);
-        services.AddEventStoreProjectionManagementClient(connectionString);
-        services.AddEsdbEventStore();
-        services.AddEsdbProjectionManager();
-        services.AddSingleton<IStreamRetentionStore, EsdbStreamRetentionStore>();
+        services.AddKurrentDBClient(connectionString);
+        services.AddKurrentDBPersistentSubscriptionsClient(connectionString);
+        services.AddKurrentDBProjectionManagementClient(connectionString);
+        services.AddKurrentDBEventStore();
+        services.AddKurrentDBProjectionManager();
+        services.AddSingleton<IStreamRetentionStore, KurrentDBStreamRetentionStore>();
         services.AddSingleton<CloudEventStore>();
         this._services = services.BuildServiceProvider();
         this._store = this._services.GetRequiredService<CloudEventStore>();
@@ -76,7 +76,7 @@ public sealed class RetentionTests
     public async Task DisposeAsync()
     {
         await this._services.DisposeAsync();
-        await this._eventStore.DisposeAsync();
+        await this._kurrentDB.DisposeAsync();
     }
 
     async Task AppendAsync(int count)

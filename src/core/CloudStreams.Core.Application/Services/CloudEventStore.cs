@@ -629,7 +629,7 @@ public class CloudEventStore(IEventStore eventStore, IProjectionManager projecti
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                // another application, such as a broker started alongside a gateway, may have created the projection in the meantime, which EventStoreDB reports as a conflict
+                // another application, such as a broker started alongside a gateway, may have created the projection in the meantime, which KurrentDB reports as a conflict
                 if (await this.ProjectionExistsQuietlyAsync(name, cancellationToken).ConfigureAwait(false))
                 {
                     this.Logger.LogDebug("The projection '{projection}' has been created concurrently", name);
@@ -649,7 +649,7 @@ public class CloudEventStore(IEventStore eventStore, IProjectionManager projecti
     /// <param name="name">The name of the projection to check</param>
     /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
     /// <returns>A boolean indicating whether or not the specified projection exists</returns>
-    /// <remarks>EventStoreDB reports a missing projection with a 'NotFound' <see cref="RpcException"/>, while any other failure means that existence is unknown, and is thrown</remarks>
+    /// <remarks>KurrentDB reports a missing projection with a 'NotFound' <see cref="RpcException"/>, while any other failure means that existence is unknown, and is thrown</remarks>
     protected virtual async Task<bool> ProjectionExistsAsync(string name, CancellationToken cancellationToken)
     {
         try

@@ -1,5 +1,5 @@
 # Default values of the Cloud Streams chart.
-# EventStoreDB and Redis are not deployed by the chart: point it at existing ones.
+# KurrentDB and Redis are not deployed by the chart: point it at existing ones.
 
 image:
   registry: ghcr.io
@@ -13,12 +13,12 @@ imagePullSecrets: []
 nameOverride: ""
 fullnameOverride: ""
 
-# The EventStoreDB that stores the cloud events, e.g. 'esdb://eventstore:2113?tls=false'
-eventstore:
+# The KurrentDB that stores the cloud events, e.g. 'kurrentdb://kurrentdb:2113?tls=false'
+kurrentdb:
   connectionString: ""
   # use an existing secret rather than 'connectionString', which is then ignored
   existingSecret: ""
-  existingSecretKey: eventstore
+  existingSecretKey: kurrentdb
 
 # The Redis that stores resources, leases and the partition index, e.g. 'redis:6379'
 redis:

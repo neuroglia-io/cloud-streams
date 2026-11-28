@@ -12,17 +12,17 @@
 // limitations under the License.
 
 using CloudStreams.Core.Application.Services;
-using EventStore.Client;
-using EsdbStreamMetadata = EventStore.Client.StreamMetadata;
+using KurrentDB.Client;
+using KurrentDBStreamMetadata = KurrentDB.Client.StreamMetadata;
 
 namespace CloudStreams.Core.Api.Services;
 
 /// <summary>
-/// Represents the <see cref="IStreamRetentionStore"/> that keeps the retention policy of the cloud event stream in its EventStoreDB metadata, as <c>$maxAge</c> and
-/// <c>$maxCount</c>, which EventStoreDB enforces itself (see #206)
+/// Represents the <see cref="IStreamRetentionStore"/> that keeps the retention policy of the cloud event stream in its KurrentDB metadata, as <c>$maxAge</c> and
+/// <c>$maxCount</c>, which KurrentDB enforces itself (see #206)
 /// </summary>
 /// <param name="client">The client used to read and write the metadata of the cloud event stream</param>
-public class EsdbStreamRetentionStore(EventStoreClient client)
+public class KurrentDBStreamRetentionStore(KurrentDBClient client)
     : IStreamRetentionStore
 {
 
@@ -47,7 +47,7 @@ public class EsdbStreamRetentionStore(EventStoreClient client)
         var current = (await client.GetStreamMetadataAsync(StreamNameHelper.All, cancellationToken: cancellationToken).ConfigureAwait(false)).Metadata;
         var maxAge = retention.MaxAge?.ToTimeSpan() is TimeSpan age && age > TimeSpan.Zero ? age : (TimeSpan?)null;
         var maxCount = retention.MaxCount is ulong count && count > 0 ? (int)Math.Min(count, int.MaxValue) : (int?)null;
-        var metadata = new EsdbStreamMetadata(maxCount, maxAge, current.TruncateBefore, current.CacheControl, current.Acl, current.CustomMetadata);
+        var metadata = new KurrentDBStreamMetadata(maxCount, maxAge, current.TruncateBefore, current.CacheControl, current.Acl, current.CustomMetadata);
         await client.SetStreamMetadataAsync(StreamNameHelper.All, StreamState.Any, metadata, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 

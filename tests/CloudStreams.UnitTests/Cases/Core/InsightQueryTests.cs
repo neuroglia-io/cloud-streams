@@ -43,7 +43,7 @@ public class InsightQueryTests
     static TestSubscriptionQueryHandler Tester(ICloudEventStore? eventStore = null) => new(eventStore ?? Substitute.For<ICloudEventStore>(), ExpressionEvaluator, [], Neuroglia.Serialization.Json.JsonSerializer.Default);
 
     /// <summary>
-    /// Stands for an event store holding the specified records, which it reads like EventStoreDB does
+    /// Stands for an event store holding the specified records, which it reads like KurrentDB does
     /// </summary>
     static ICloudEventStore Store(IReadOnlyList<CloudEventRecord> records)
     {

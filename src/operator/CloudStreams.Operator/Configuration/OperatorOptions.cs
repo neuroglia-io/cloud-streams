@@ -46,9 +46,9 @@ public class OperatorOptions
     public virtual TimeSpan ResyncInterval { get; set; } = TimeSpan.FromMinutes(5);
 
     /// <summary>
-    /// Gets/sets the secret of the operator's namespace that holds the connection string of EventStoreDB, which each workload gets a copy of in its own namespace
+    /// Gets/sets the secret of the operator's namespace that holds the connection string of KurrentDB, which each workload gets a copy of in its own namespace
     /// </summary>
-    public virtual SecretKeyReference EventStore { get; set; } = new() { Name = "cloud-streams-connections", Key = "eventstore" };
+    public virtual SecretKeyReference KurrentDB { get; set; } = new() { Name = "cloud-streams-connections", Key = "kurrentdb" };
 
     /// <summary>
     /// Gets/sets the secret of the operator's namespace that holds the connection string of Redis, which each workload gets a copy of in its own namespace

@@ -26,7 +26,7 @@ spec:
         {{- end }}
       annotations:
         # the pods restart when the connection strings change
-        checksum/connections: {{ printf "%s|%s" $.Values.eventstore.connectionString $.Values.redis.connectionString | sha256sum }}
+        checksum/connections: {{ printf "%s|%s" $.Values.kurrentdb.connectionString $.Values.redis.connectionString | sha256sum }}
         {{- with $values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

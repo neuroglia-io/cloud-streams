@@ -1,11 +1,11 @@
 # Secures the stack of docker-compose.yml:
-#   - EventStoreDB runs over TLS, with certificates generated on first start, and requires credentials;
+#   - KurrentDB runs over TLS, with certificates generated on first start, and requires credentials;
 #   - users sign in to the dashboard with Keycloak (http://localhost:8180), which imports the realm of config/keycloak;
 #   - publishers must present an API key (or a bearer token) to publish events.
 #
 # Secrets are never committed: set them in the environment, or in a .env.secure file passed with --env-file, before starting the stack:
 #
-#   EVENTSTORE_ADMIN_PASSWORD=...        # the password of EventStoreDB's 'admin' user
+#   KURRENTDB_ADMIN_PASSWORD=...        # the password of KurrentDB's 'admin' user
 #   KEYCLOAK_ADMIN_PASSWORD=...          # the password of Keycloak's 'admin' user, for its console
 #   CLOUDSTREAMS_DEMO_PASSWORD=...       # the password of the 'demo' user, who may sign in to the dashboard
 #   CLOUDSTREAMS_INGESTION_API_KEY=...   # the key publishers send in the X-Api-Key header
@@ -16,30 +16,32 @@ services:
 
   certificates:
     image: eventstore/es-gencert-cli:1.0.2
-    # Runs as root to write to the volume, then hands the files to EventStoreDB's user (1000): only the CA certificate is readable by other containers
+    # Runs as root to write to the volume, then hands the files to KurrentDB's user (1001): only the CA certificate is readable by other containers
     user: root
     entrypoint: [ "/bin/sh", "-c" ]
     command:
       - |
         set -e
-        if [ -f /certs/node/node.crt ]; then echo "Certificates already generated"; exit 0; fi
+        # certificates generated for EventStoreDB belong to its user (1000), and name the eventstore host: they are generated again
+        if [ -f /certs/node/node.crt ] && [ "$$(stat -c %u /certs/node/node.crt)" = 1001 ]; then echo "Certificates already generated"; exit 0; fi
+        rm -rf /certs/ca /certs/node
         /app/es-gencert-cli create-ca -out /certs/ca
-        /app/es-gencert-cli create-node -ca-certificate /certs/ca/ca.crt -ca-key /certs/ca/ca.key -out /certs/node -dns-names eventstore,localhost -ip-addresses 127.0.0.1
-        chown -R 1000:1000 /certs
+        /app/es-gencert-cli create-node -ca-certificate /certs/ca/ca.crt -ca-key /certs/ca/ca.key -out /certs/node -dns-names kurrentdb,localhost -ip-addresses 127.0.0.1
+        chown -R 1001:1001 /certs
         chmod 755 /certs /certs/ca /certs/node
         chmod 644 /certs/ca/ca.crt /certs/node/node.crt
         chmod 600 /certs/ca/ca.key /certs/node/node.key
     volumes:
       - certificates:/certs
 
-  eventstore:
+  kurrentdb:
     environment:
-      EVENTSTORE_INSECURE: "false"
-      EVENTSTORE_ENABLE_ATOM_PUB_OVER_HTTP: "false"
-      EVENTSTORE_CERTIFICATE_FILE: /certs/node/node.crt
-      EVENTSTORE_CERTIFICATE_PRIVATE_KEY_FILE: /certs/node/node.key
-      EVENTSTORE_TRUSTED_ROOT_CERTIFICATES_PATH: /certs/ca
-      EVENTSTORE_DEFAULT_ADMIN_PASSWORD: ${EVENTSTORE_ADMIN_PASSWORD:?Set EVENTSTORE_ADMIN_PASSWORD}
+      KURRENTDB_INSECURE: "false"
+      KURRENTDB_ENABLE_ATOM_PUB_OVER_HTTP: "false"
+      KURRENTDB_CERTIFICATE_FILE: /certs/node/node.crt
+      KURRENTDB_CERTIFICATE_PRIVATE_KEY_FILE: /certs/node/node.key
+      KURRENTDB_TRUSTED_ROOT_CERTIFICATES_PATH: /certs/ca
+      KURRENTDB_DEFAULT_ADMIN_PASSWORD: ${KURRENTDB_ADMIN_PASSWORD:?Set KURRENTDB_ADMIN_PASSWORD}
     volumes:
       - certificates:/certs:ro
     healthcheck:
@@ -72,7 +74,7 @@ services:
 
   gateway:
     environment:
-      CONNECTIONSTRINGS__EVENTSTORE: esdb://admin:${EVENTSTORE_ADMIN_PASSWORD}@eventstore:2113?tls=true&tlsCaFile=/certs/ca/ca.crt
+      CONNECTIONSTRINGS__KURRENTDB: kurrentdb://admin:${KURRENTDB_ADMIN_PASSWORD}@kurrentdb:2113?tls=true&tlsCaFile=/certs/ca/ca.crt
       AUTHENTICATION__OIDC__AUTHORITY: http://localhost:8180/realms/cloud-streams
       AUTHENTICATION__OIDC__METADATAADDRESS: http://keycloak:8080/realms/cloud-streams/.well-known/openid-configuration
       AUTHENTICATION__OIDC__REQUIREHTTPSMETADATA: "false"
@@ -91,7 +93,7 @@ services:
 
   broker:
     environment:
-      CONNECTIONSTRINGS__EVENTSTORE: esdb://admin:${EVENTSTORE_ADMIN_PASSWORD}@eventstore:2113?tls=true&tlsCaFile=/certs/ca/ca.crt
+      CONNECTIONSTRINGS__KURRENTDB: kurrentdb://admin:${KURRENTDB_ADMIN_PASSWORD}@kurrentdb:2113?tls=true&tlsCaFile=/certs/ca/ca.crt
     volumes:
       - certificates:/certs:ro
 
