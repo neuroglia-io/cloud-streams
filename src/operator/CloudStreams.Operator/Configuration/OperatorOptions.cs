@@ -88,6 +88,11 @@ public class OperatorOptions
     public virtual WebhookOptions Webhook { get; set; } = new();
 
     /// <summary>
+    /// Gets/sets the options of the certificates of the aggregated API the API serves, which the operator issues with the CA of its webhook
+    /// </summary>
+    public virtual AggregatedApiCertificateOptions AggregatedApi { get; set; } = new();
+
+    /// <summary>
     /// Gets/sets the options of the election of the replica that reconciles workloads
     /// </summary>
     public virtual LeaderElectionOptions LeaderElection { get; set; } = new();

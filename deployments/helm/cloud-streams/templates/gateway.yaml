@@ -5,6 +5,9 @@
 {{- $managementPort := int ($management.port | default 8081) }}
 {{- if and $management.enabled (eq $managementPort (int $values.port)) }}{{ fail (printf "the management endpoint of the gateway '%s' can't be served on its public port %v: set another 'endpoints.management.port'" $values.name $values.port) }}{{ end }}
 {{- $fullname := $values.objectName }}
+{{- /* the API serves the aggregated API, on a port of its own, to the Kubernetes API server */}}
+{{- $aggregated := and (eq (toString $values.instanceLabel) "api") (eq (include "cloud-streams.aggregatedApi" $) "true") }}
+{{- $aggregatedPort := int ($.Values.api.aggregation.port | default 8443) }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -44,9 +47,16 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml $.Values.podSecurityContext | nindent 8 }}
-      {{- with $.Values.secrets.files }}
+      {{- if or $.Values.secrets.files $aggregated }}
       volumes:
         {{- include "cloud-streams.secretVolumes" $ | nindent 8 }}
+        {{- if $aggregated }}
+        # the serving certificate of the aggregated API, which the operator or cert-manager issues: it is reloaded when it is renewed
+        - name: aggregated-api-tls
+          secret:
+            secretName: {{ printf "%s-tls" $fullname }}
+            optional: true
+        {{- end }}
       {{- end }}
       containers:
         - name: gateway
@@ -61,6 +71,10 @@ spec:
             - name: management
               containerPort: {{ $managementPort }}
             {{- end }}
+            {{- if $aggregated }}
+            - name: aggregated-api
+              containerPort: {{ $aggregatedPort }}
+            {{- end }}
           env:
             - name: ASPNETCORE_HTTP_PORTS
               value: {{ if $management.enabled }}{{ printf "%v;%v" $values.port $managementPort | quote }}{{ else }}{{ $values.port | quote }}{{ end }}
@@ -73,6 +87,12 @@ spec:
             {{- if $management.enabled }}
             - name: ManagementApi__Port
               value: {{ $managementPort | toString | quote }}
+            {{- end }}
+            {{- if $aggregated }}
+            - name: CloudStreams__AggregatedApi__Enabled
+              value: "true"
+            - name: CloudStreams__AggregatedApi__Port
+              value: {{ $aggregatedPort | toString | quote }}
             {{- end }}
             {{- with $.Values.retention.maxAge }}
             - name: Retention__MaxAge
@@ -92,9 +112,14 @@ spec:
           envFrom:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- with $.Values.secrets.files }}
+          {{- if or $.Values.secrets.files $aggregated }}
           volumeMounts:
             {{- include "cloud-streams.secretVolumeMounts" $ | nindent 12 }}
+            {{- if $aggregated }}
+            - name: aggregated-api-tls
+              mountPath: /var/run/cloud-streams/aggregated-api
+              readOnly: true
+            {{- end }}
           {{- end }}
           {{- include "cloud-streams.probes" (dict "root" $ "port" "http") | nindent 10 }}
           {{- with $values.resources }}
@@ -141,6 +166,11 @@ spec:
     - name: management
       port: {{ $managementPort }}
       targetPort: management
+    {{- end }}
+    {{- if $aggregated }}
+    - name: aggregated-api
+      port: 443
+      targetPort: aggregated-api
     {{- end }}
 {{- /* each endpoint is exposed on its own port of the service, so that exposing the public one never exposes the management one */}}
 {{- range $endpoint := list (dict "values" $values.endpoints.public "enabled" true "suffix" "" "portName" "http" "servicePort" 80) (dict "values" $management "enabled" $management.enabled "suffix" "-management" "portName" "management" "servicePort" $managementPort) }}

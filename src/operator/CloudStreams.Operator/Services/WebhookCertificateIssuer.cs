@@ -123,6 +123,76 @@ public class WebhookCertificateIssuer(ILogger<WebhookCertificateIssuer> logger, 
             await kubernetes.CoreV1.PatchNamespacedSecretAsync(new V1Patch(body, V1Patch.PatchType.ApplyPatch), webhook.CertificateSecret, this.Options.Namespace, fieldManager: OperatorOptions.FieldManager, force: true, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
         await this.SetCaBundleAsync(CertificateHelper.ToBytes(bundlePem), cancellationToken).ConfigureAwait(false);
+        if (this.Options.AggregatedApi.Enabled) await this.IssueAggregatedApiCertificateAsync(ca, bundlePem, now, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Issues the serving certificate of the aggregated API the API serves, if it is missing, expires soon or isn't signed by the current CA, and sets the CA bundle
+    /// of its APIService
+    /// </summary>
+    /// <param name="ca">The CA that signs the serving certificates</param>
+    /// <param name="bundlePem">The CAs the API server trusts, as PEM</param>
+    /// <param name="now">The current date and time</param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
+    /// <returns>A new awaitable <see cref="Task"/></returns>
+    /// <remarks>The API reads the certificate from its secret, mounted as files it reloads when they change, so that a renewed certificate is served without restarting</remarks>
+    protected virtual async Task IssueAggregatedApiCertificateAsync(X509Certificate2 ca, string bundlePem, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var aggregatedApi = this.Options.AggregatedApi;
+        V1Secret? secret = null;
+        try { secret = await kubernetes.CoreV1.ReadNamespacedSecretAsync(aggregatedApi.CertificateSecret, this.Options.Namespace, cancellationToken: cancellationToken).ConfigureAwait(false); }
+        catch (HttpOperationException ex) when (ex.Response.StatusCode == HttpStatusCode.NotFound) { }
+        var data = secret?.Data ?? new Dictionary<string, byte[]>();
+        string? Read(string key) => data.TryGetValue(key, out var value) && value != null ? Encoding.UTF8.GetString(value) : null;
+        X509Certificate2? serving = null;
+        if (Read("tls.crt") is string servingPem && Read("tls.key") is string servingKeyPem)
+        {
+            try { serving = X509Certificate2.CreateFromPem(servingPem, servingKeyPem); }
+            catch (Exception ex) { this.Logger.LogWarning(ex, "The serving certificate of the aggregated API could not be read: issuing a new one"); }
+        }
+        if (serving == null || CertificateHelper.MustRenew(serving, now, this.Options.Webhook.RenewBefore) || !IsSignedBy(serving, ca) || Read("ca.crt") != bundlePem)
+        {
+            serving = CertificateHelper.CreateServingCertificate(ca, aggregatedApi.ServiceName, this.Options.Namespace, now, this.Options.Webhook.CertificateValidity);
+            var body = new V1Secret()
+            {
+                ApiVersion = "v1",
+                Kind = "Secret",
+                Metadata = new() { Name = aggregatedApi.CertificateSecret, NamespaceProperty = this.Options.Namespace, Labels = new Dictionary<string, string>() { { "app.kubernetes.io/managed-by", WorkloadFactory.ManagedBy } } },
+                Type = "kubernetes.io/tls",
+                Data = new Dictionary<string, byte[]>()
+                {
+                    ["tls.crt"] = CertificateHelper.ToBytes(CertificateHelper.ExportCertificate(serving)),
+                    ["tls.key"] = CertificateHelper.ToBytes(CertificateHelper.ExportPrivateKey(serving)),
+                    ["ca.crt"] = CertificateHelper.ToBytes(bundlePem)
+                }
+            };
+            await kubernetes.CoreV1.PatchNamespacedSecretAsync(new V1Patch(body, V1Patch.PatchType.ApplyPatch), aggregatedApi.CertificateSecret, this.Options.Namespace, fieldManager: OperatorOptions.FieldManager, force: true, cancellationToken: cancellationToken).ConfigureAwait(false);
+            this.Logger.LogInformation("Issued a new serving certificate for the aggregated API, valid until {notAfter}", serving.NotAfter);
+        }
+        await this.SetApiServiceCaBundleAsync(CertificateHelper.ToBytes(bundlePem), cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Sets the CA bundle of the APIService of the aggregated API, if it differs
+    /// </summary>
+    /// <param name="bundle">The CA bundle to set, as PEM</param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
+    /// <returns>A new awaitable <see cref="Task"/></returns>
+    protected virtual async Task SetApiServiceCaBundleAsync(byte[] bundle, CancellationToken cancellationToken)
+    {
+        V1APIService apiService;
+        try { apiService = await kubernetes.ApiregistrationV1.ReadAPIServiceAsync(this.Options.AggregatedApi.ApiServiceName, cancellationToken: cancellationToken).ConfigureAwait(false); }
+        catch (HttpOperationException ex) when (ex.Response.StatusCode == HttpStatusCode.NotFound)
+        {
+            this.Logger.LogWarning("The APIService '{name}' does not exist: the aggregated API isn't served by the Kubernetes API server", this.Options.AggregatedApi.ApiServiceName);
+            return;
+        }
+        if (apiService.Spec?.CaBundle is byte[] current && current.SequenceEqual(bundle)) return;
+        var operations = new JsonArray(
+            new JsonObject() { ["op"] = "test", ["path"] = "/metadata/resourceVersion", ["value"] = apiService.Metadata.ResourceVersion },
+            new JsonObject() { ["op"] = apiService.Spec?.CaBundle == null ? "add" : "replace", ["path"] = "/spec/caBundle", ["value"] = Convert.ToBase64String(bundle) });
+        await kubernetes.ApiregistrationV1.PatchAPIServiceAsync(new V1Patch(operations, V1Patch.PatchType.JsonPatch), apiService.Metadata.Name, cancellationToken: cancellationToken).ConfigureAwait(false);
+        this.Logger.LogInformation("Set the CA bundle of the APIService '{name}'", apiService.Metadata.Name);
     }
 
     /// <summary>

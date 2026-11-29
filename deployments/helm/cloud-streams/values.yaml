@@ -100,6 +100,13 @@ api:
   # the namespaces of Cloud Streams it serves, e.g. [ tenant-a, tenant-b ]: it is then only granted rights in those. Empty: every namespace
   namespaces: []
   replicaCount: 1
+  # The aggregated API, subresources.cloud-streams.io, through which the Kubernetes API server serves the operations of subscriptions that aren't plain
+  # verbs, e.g. skipping an event, authorized by Kubernetes RBAC: the 'kubectl cloud-streams' plugin calls it (see the README's 'kubectl plugin' section).
+  # Its APIService is cluster-wide: a single release of the cluster may enable it. Its certificates are issued as the webhook's, by the operator or
+  # by cert-manager ('operator.webhook.certManager')
+  aggregation:
+    enabled: true
+    port: 8443
 
 # The retention policy of the cloud event stream, which gateways apply at startup (see the README's 'Retention' section).
 # Leave both empty to keep events forever and leave any policy set otherwise as it is; set both to 0 to remove a policy.

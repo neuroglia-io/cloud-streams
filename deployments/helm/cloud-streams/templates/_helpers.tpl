@@ -233,7 +233,7 @@ and brokers, and the chart only deploys the API, a gateway with the settings of 
 {{- $_ := set $values "enabled" true }}
 {{- $_ := set $values "name" (.root.Values.api.name | default (printf "%s-api" $fullname)) }}
 {{- $_ := set $values "namespace" (.root.Values.api.namespace | default "default") }}
-{{- $_ := set $values "objectName" (printf "%s-api" $fullname | trunc 63 | trimSuffix "-") }}
+{{- $_ := set $values "objectName" (include "cloud-streams.apiObjectName" .root) }}
 {{- $_ := set $values "instanceLabel" "api" }}
 {{- /* the API serves the management endpoint, on its own port as any gateway */}}
 {{- $_ := set $values.endpoints.management "enabled" true }}
@@ -305,4 +305,14 @@ an enabled ingress becomes its hosts, class and TLS secret, and an enabled HTTPR
 {{- end }}
 {{- end }}
 {{- toJson $exposure }}
+{{- end }}
+
+{{/* The name of the objects of the API, deployed in Kubernetes mode */}}
+{{- define "cloud-streams.apiObjectName" -}}
+{{- printf "%s-api" (include "cloud-streams.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/* Whether the API serves the aggregated API 'subresources.cloud-streams.io', which only it does, in Kubernetes mode */}}
+{{- define "cloud-streams.aggregatedApi" -}}
+{{- if and (include "cloud-streams.kubernetesMode" .) .Values.api.aggregation.enabled }}true{{ else }}false{{ end }}
 {{- end }}

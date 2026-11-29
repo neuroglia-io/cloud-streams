@@ -13,6 +13,9 @@ on:
       - 'src/core/CloudStreams.Core/Kubernetes/**'
       - 'src/core/CloudStreams.Core.Api/Configuration/ResourceStoreOptions.cs'
       - 'src/core/CloudStreams.Core.Api/Services/Kubernetes*'
+      - 'src/core/CloudStreams.Core.Api/Aggregation/**'
+      - 'src/core/CloudStreams.Core.Api/Extensions/AggregatedApiExtensions.cs'
+      - 'src/cli/**'
       - '.github/workflows/kubernetes.yml'
   schedule:
     - cron: '0 3 * * *'
@@ -120,6 +123,34 @@ jobs:
           timeout 60 bash -c 'until [ "$(kubectl get subscription orders -n tenant-a -o jsonpath={.status.stream.ackedOffset})" = "3" ]; do sleep 2; done'
           kubectl get subscriptions -n tenant-a
 
+      - name: Check the aggregated API, authorized by Kubernetes RBAC
+        run: |
+          set -euo pipefail
+          # the API server serves the subresources of subscriptions once the API answers, over TLS, with the certificate the operator issued
+          kubectl wait --for=condition=Available apiservice/v1.subresources.cloud-streams.io --timeout=5m
+          kubectl get --raw /apis/subresources.cloud-streams.io/v1 | grep -q '"subscriptions/skip"'
+          base=/apis/subresources.cloud-streams.io/v1/namespaces/tenant-a/subscriptions/orders
+          kubectl get --raw $base/health | grep -q '"name":"orders"'
+          kubectl get --raw "/apis/subresources.cloud-streams.io/v1/namespaces/tenant-a/cloudevents?length=3" | grep -q 'e2e-1'
+          # a reader reads, and can't act; an operator acts, with the ClusterRoles of the chart bound in the namespace
+          for role in reader operator; do
+            kubectl create serviceaccount $role -n tenant-a
+            kubectl create rolebinding $role -n tenant-a --clusterrole=$RELEASE-cloud-streams-$role --serviceaccount=tenant-a:$role
+          done
+          reader=system:serviceaccount:tenant-a:reader
+          operator=system:serviceaccount:tenant-a:operator
+          kubectl get --raw $base/health --as=$reader > /dev/null
+          if echo '{}' | kubectl create --raw $base/suspend -f - --as=$reader 2> forbidden.txt; then echo "A reader suspended a subscription"; exit 1; fi
+          cat forbidden.txt
+          grep -q 'cannot create resource "subscriptions/suspend"' forbidden.txt
+          echo '{}' | kubectl create --raw $base/suspend -f - --as=$operator > /dev/null
+          test "$(kubectl get subscription orders -n tenant-a -o jsonpath={.spec.suspended})" = "true"
+          echo '{}' | kubectl create --raw $base/resume -f - --as=$operator > /dev/null
+          test "$(kubectl get subscription orders -n tenant-a -o jsonpath={.spec.suspended})" != "true"
+          # skipping requires the subscription to be faulted by the event it names: the API refuses it otherwise, as a Kubernetes Status
+          if echo '{}' | kubectl create --raw "$base/skip?offset=1" -f - --as=$operator 2> conflict.txt; then echo "An event of a subscription that isn't faulted was skipped"; exit 1; fi
+          cat conflict.txt
+
       - name: Check that a change of the workload is rolled out
         run: |
           set -euo pipefail
@@ -217,6 +248,7 @@ jobs:
         run: |
           kubectl get all,gateways,brokers,subscriptions -A || true
           kubectl describe gateways,brokers -A || true
+          kubectl get apiservice v1.subresources.cloud-streams.io -o yaml || true
           kubectl get events -A --sort-by=.lastTimestamp || true
           # 'kubectl logs' reads one namespace at a time: the pods of each component are listed across namespaces first
           for selector in app.kubernetes.io/component=operator app.kubernetes.io/component=gateway app.kubernetes.io/component=broker; do
