@@ -1,6 +1,7 @@
 ﻿@namespace CloudStreams.Dashboard.Pages.Gateways.List
 @page "/gateways"
 @inherits ResourceManagementComponent<Gateway>
+@inject ICloudStreamsCoreApiClient ApiClient
 
 <ApplicationTitle HelpTopic="HelpTopicCatalog.Gateways">Gateways</ApplicationTitle>
 
@@ -66,6 +67,9 @@
                                     <li>
                                         <button class="dropdown-item" title="Export the gateway '@resource.Metadata.Name'" @onclick="async _ => await OnExportAsync([resource])" @onclick:preventDefault @onclick:stopPropagation><Icon Name="IconName.Download" /> Export</button>
                                     </li>
+                                    <li>
+                                        <button class="dropdown-item" title="Download the AsyncAPI document of the gateway '@resource.Metadata.Name': the events it admits, and the subscriptions of its namespace" @onclick="async _ => await OnDownloadAsyncApiAsync(resource.GetNamespace(), resource.GetName())" @onclick:preventDefault @onclick:stopPropagation><Icon Name="IconName.FileEarmarkCode" /> AsyncAPI</button>
+                                    </li>
                                     @if (CanAdminister)
                                     {
                                         <li>
@@ -92,6 +96,9 @@
 {
     <Button Outline="true" Color="ButtonColor.Primary" @onclick="async _ => await OnShowResourceEditorAsync()" aria-label="Create a gateway" title="Create a gateway"><Icon Name="IconName.Plus" /></Button>
 }
+@* the AsyncAPI document describes a namespace: its gateways, and its subscriptions *@
+<Button Outline="true" Color="ButtonColor.Secondary" Disabled="@(NamespaceContext.Current == null)" @onclick="async _ => await OnDownloadAsyncApiAsync(NamespaceContext.Current, null)"
+        aria-label="Download the AsyncAPI document of the namespace" title="@(NamespaceContext.Current == null ? "Select a namespace to download its AsyncAPI document" : $"Download the AsyncAPI document of the namespace '{NamespaceContext.Current}': the events its gateways admit, and its subscriptions")"><Icon Name="IconName.FileEarmarkCode" /> AsyncAPI</Button>
 
 <Offcanvas @ref="DetailsOffCanvas" Size="OffcanvasSize.Large" UseStaticBackdrop="false" BodyCssClass="d-flex flex-column" />
 
@@ -105,6 +112,32 @@
 
     /// <inheritdoc/>
     protected override Task? ShowFormAsync(Gateway? resource) => ShowFormAsync<CloudStreams.Dashboard.Pages.Gateways.Form.GatewayForm>(resource);
+
+    /// <summary>
+    /// Gets the name of the file the AsyncAPI document of the specified namespace, or of one of its gateways, is downloaded as
+    /// </summary>
+    /// <param name="namespace">The namespace the document describes</param>
+    /// <param name="gateway">The only gateway the document describes, if any</param>
+    /// <returns>The name of the file, e.g. <c>asyncapi-default.yaml</c></returns>
+    public static string GetAsyncApiFileName(string? @namespace, string? gateway) => gateway == null ? $"asyncapi-{@namespace ?? Neuroglia.Data.Infrastructure.ResourceOriented.Namespace.DefaultNamespaceName}.yaml" : $"asyncapi-{@namespace ?? Neuroglia.Data.Infrastructure.ResourceOriented.Namespace.DefaultNamespaceName}-{gateway}.yaml";
+
+    /// <summary>
+    /// Downloads the AsyncAPI document of the specified namespace, or of one of its gateways, as YAML
+    /// </summary>
+    /// <param name="namespace">The namespace to describe</param>
+    /// <param name="gateway">The only gateway to describe, if any</param>
+    protected async Task OnDownloadAsyncApiAsync(string? @namespace, string? gateway)
+    {
+        try
+        {
+            var yaml = await ApiClient.Resources.Gateways.GetAsyncApiDocumentAsync(@namespace, gateway, true);
+            await CommonJsInterop.DownloadFileAsync(GetAsyncApiFileName(@namespace, gateway), "application/yaml", System.Text.Encoding.UTF8.GetBytes(yaml));
+        }
+        catch (Exception ex)
+        {
+            NotifyFailure("Failed to download the AsyncAPI document", ex);
+        }
+    }
 
     /// <inheritdoc/>
     protected override void ConfigureSortKeys(IDictionary<string, Func<Gateway, IComparable?>> sortKeys)

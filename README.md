@@ -346,7 +346,7 @@ kubectl cloud-streams trace order-42 -n orders             # where's my event: w
 
 It calls the subresources of the aggregated API `subresources.cloud-streams.io/v1`, which the API serves to the Kubernetes API server, with `api.aggregation.enabled`, true by default in Kubernetes mode:
 - **Authentication:** the API server authenticates the user, with any credentials of their kubeconfig, and proxies the request over TLS with its front-proxy client certificate. The API trusts the user that certificate vouches for, and no one else: it reads the CA and the allowed names from the `kube-system/extension-apiserver-authentication` ConfigMap.
-- **Authorization:** the API asks the API server, with a SubjectAccessReview, whether the user may `get` what reads, i.e. `subscriptions/health`, `subscriptions/deadletters`, `cloudevents` and `cloudevents/trace`, and `create` what acts, i.e. `subscriptions/suspend`, `resume`, `skip`, `replay` and `redeliver`. The reader ClusterRole grants the former, and the operator and admin ClusterRoles both. `kubectl auth can-i` can't name a subresource of a group that serves no parent resource: use `--as` instead, e.g. `kubectl get --raw <path> --as=<user>`. Failures are Kubernetes `Status` objects, as for any resource.
+- **Authorization:** the API asks the API server, with a SubjectAccessReview, whether the user may `get` what reads, i.e. `subscriptions/health`, `subscriptions/deadletters`, `cloudevents`, `cloudevents/trace` and `asyncapi`, and `create` what acts, i.e. `subscriptions/suspend`, `resume`, `skip`, `replay` and `redeliver`. The reader ClusterRole grants the former, and the operator and admin ClusterRoles both. `kubectl auth can-i` can't name a subresource of a group that serves no parent resource: use `--as` instead, e.g. `kubectl get --raw <path> --as=<user>`. Failures are Kubernetes `Status` objects, as for any resource.
 - **Paths:** `/apis/subresources.cloud-streams.io/v1/namespaces/{namespace}/subscriptions/{name}/{subresource}`, and `.../namespaces/{namespace}/cloudevents`, e.g. `kubectl get --raw /apis/subresources.cloud-streams.io/v1/namespaces/orders/subscriptions/billing/health`, or `echo '{}' | kubectl create --raw .../billing/suspend -f -`.
 - **Certificates:** the API serves the aggregated API on port 8443, `api.aggregation.port`, with a certificate the operator issues with the CA of its webhook, and sets the CA bundle of the APIService. With `operator.webhook.certManager.enabled`, cert-manager issues it, and its CA injector sets the bundle. The API reloads a renewed certificate without restarting.
 - **One per cluster:** the `v1.subresources.cloud-streams.io` APIService is cluster-wide: a single release may enable it.
@@ -1101,6 +1101,31 @@ spec:
 ```
 
 Events whose data is invalid are refused with `400 Bad Request`, which names the version they were checked against. Gateways read schemas again at most every 10 seconds, so new versions apply shortly after they're registered.
+
+### AsyncAPI
+
+The gateways and the subscriptions of a namespace are described by an [AsyncAPI 3.0](https://www.asyncapi.com/docs/reference/specification/v3.0.0) document, which tells what can be published, with the schemas of the data, and to whom it is delivered:
+
+```
+GET /api/resources/v1/namespaces/{namespace}/asyncapi              # JSON, or YAML with 'Accept: application/yaml' or '?format=yaml'
+GET /api/resources/v1/namespaces/{namespace}/asyncapi?gateway=orders
+```
+
+It requires the reader role in the namespace. The dashboard downloads it from the *Gateways* page, `kubectl cloud-streams asyncapi` writes it, and the `GetAsyncApiDocument` MCP tool returns it.
+
+**What it describes,** from the point of view of the applications that use Cloud Streams:
+- **Servers:** one per gateway, at its public address, which is its ingress host, or the first hostname of its HTTP route. A gateway whose address is unknown, e.g. one Cloud Streams doesn't deploy, gets the placeholder host `gateway.example.com`. Its security schemes are those of its publishers: an API key in a header, a bearer token, or a Standard Webhooks signature, and a bearer token when the cluster's ingestion authentication is enabled.
+- **Messages:** one per entry of the gateway's `spec.events`. Their payload is the cloud event, in the structured content mode, whose `source` and `type` are constants when the patterns match a single value, and regular expressions otherwise. Its `data` is described by the JSON schema the entry binds, the pinned version or the latest one. A schema that isn't registered is said to be missing.
+- **`send` operations:** one per message, which publishers send to the gateway's `/api/events/pub`.
+- **`receive` operations:** one per subscription, on a channel at its subscriber's address, or `sink:{name}`. They list every message of the namespace, which the subscription's partition and filter narrow down: these are described as they are by the `x-cloud-streams-partition` and `x-cloud-streams-filter` extensions, and the delivery mode, and whether deliveries are signed, by `x-cloud-streams-delivery`.
+
+**Typed clients** can be generated from it with the [AsyncAPI CLI](https://www.asyncapi.com/tools/cli), e.g. models of the events' data:
+
+```console
+$ kubectl cloud-streams asyncapi -n tenant-a > asyncapi.yaml
+$ asyncapi generate models typescript asyncapi.yaml -o ./models
+$ asyncapi generate models csharp asyncapi.yaml -o ./Models --namespace Orders.Events
+```
 
 ### Resource validation
 

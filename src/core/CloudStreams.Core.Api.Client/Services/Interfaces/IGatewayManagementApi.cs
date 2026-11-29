@@ -30,6 +30,16 @@ public interface IGatewayManagementApi
     /// <returns>What would become of the cloud event, and why</returns>
     Task<GatewayAdmissionTestResult> TestAdmissionAsync(string name, GatewayAdmissionTestRequest request, string? @namespace = null, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Describes the gateways and the subscriptions of the specified namespace as an AsyncAPI 3.0 document
+    /// </summary>
+    /// <param name="namespace">The namespace to describe. Defaults to the default namespace</param>
+    /// <param name="gateway">The name of the only gateway to describe, if any</param>
+    /// <param name="yaml">A boolean indicating whether to get the document as YAML, rather than as JSON</param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
+    /// <returns>The AsyncAPI document</returns>
+    Task<string> GetAsyncApiDocumentAsync(string? @namespace = null, string? gateway = null, bool yaml = true, CancellationToken cancellationToken = default);
+
 }
 
 /// <summary>
