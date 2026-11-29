@@ -275,6 +275,10 @@ rules:
   - apiGroups: [ networking.k8s.io ]
     resources: [ ingresses ]
     verbs: [ get, create, patch, update, delete ]
+  # the Gateway API routes that expose the endpoints of gateways, through the Kubernetes Gateways of the cluster
+  - apiGroups: [ gateway.networking.k8s.io ]
+    resources: [ httproutes ]
+    verbs: [ get, create, patch, delete ]
   - apiGroups: [ rbac.authorization.k8s.io ]
     resources: [ rolebindings ]
     verbs: [ get, create, patch, update, delete ]

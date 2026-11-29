@@ -30,7 +30,7 @@ public class ManagedResourceTests
         {
           "apiVersion": "cloud-streams.io/v1", "kind": "Gateway",
           "metadata": { "name": "orders", "namespace": "tenant-a", "uid": "u1", "generation": 7 },
-          "spec": { "workload": { "replicas": 3, "managementApi": true, "ingress": { "hosts": [ "orders.example.com" ] }, "tolerations": [ { "key": "k" } ] } },
+          "spec": { "workload": { "replicas": 3, "endpoints": { "public": { "ingress": { "hosts": [ "orders.example.com" ] } }, "management": { "enabled": true, "port": 9090, "httpRoute": { "parentRefs": [ { "name": "internal", "namespace": "infra" } ] } } }, "tolerations": [ { "key": "k" } ] } },
           "status": { "availableReplicas": 2, "conditions": [ { "type": "Ready", "status": "True", "reason": "Available", "observedGeneration": 7, "lastTransitionTime": "2026-11-27T10:00:00Z" } ] }
         }
         """)!.AsObject();
@@ -38,8 +38,10 @@ public class ManagedResourceTests
         Assert.Equal(("orders", "tenant-a", "u1", 7ul, false, false), (resource.Name, resource.Namespace, resource.Uid, resource.Generation, resource.Deleting, resource.IsExternal));
         var workload = Assert.IsType<GatewayWorkloadConfiguration>(resource.Workload);
         Assert.Equal(3, workload.Replicas);
-        Assert.True(workload.ManagementApi);
-        Assert.Equal("orders.example.com", Assert.Single(workload.Ingress!.Hosts));
+        Assert.True(workload.Endpoints!.Management!.Enabled);
+        Assert.Equal(9090, workload.Endpoints.Management.Port);
+        Assert.Equal(("internal", "infra"), (workload.Endpoints.Management.HttpRoute!.ParentRefs[0].Name, workload.Endpoints.Management.HttpRoute.ParentRefs[0].Namespace));
+        Assert.Equal("orders.example.com", Assert.Single(workload.Endpoints.Public!.Ingress!.Hosts));
         Assert.Equal("k", workload.Tolerations![0]["key"]!.GetValue<string>());
         Assert.Equal(2, resource.AvailableReplicas);
         Assert.Equal("Available", Assert.Single(resource.Conditions).Reason);

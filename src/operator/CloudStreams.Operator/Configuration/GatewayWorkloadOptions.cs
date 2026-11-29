@@ -31,4 +31,9 @@ public class GatewayWorkloadOptions
     /// </summary>
     public virtual Dictionary<string, string> IngressAnnotations { get; set; } = [];
 
+    /// <summary>
+    /// Gets/sets the default port the gateways serve their management endpoint on, when it's enabled: never the public one
+    /// </summary>
+    public virtual int ManagementPort { get; set; } = 8081;
+
 }

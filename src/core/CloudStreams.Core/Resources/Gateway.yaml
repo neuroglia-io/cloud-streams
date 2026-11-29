@@ -443,26 +443,114 @@ spec:
                       description: The annotations added to the replicas
                       additionalProperties:
                         type: string
-                    managementApi:
-                      type: boolean
-                      description: Whether or not the gateway serves the management API and the dashboard, for the resources of its own namespace only. Defaults to false
-                    ingress:
+                    endpoints:
                       type: object
-                      description: The ingress that exposes the gateway's public endpoints, if any. Its annotations are set by the operator's configuration only
+                      description: The gateway's endpoints, i.e. how the public one is exposed, and whether, on which port and how the management one is served
                       properties:
-                        className:
-                          type: string
-                          description: The ingress class to use. Defaults to the operator's configuration, or to the cluster's default class
-                        hosts:
-                          type: array
-                          minItems: 1
-                          description: The hosts the gateway is exposed on, whose every path routes to it
-                          items:
-                            type: string
-                        tlsSecretName:
-                          type: string
-                          description: The secret, in the gateway's namespace, that holds the TLS certificate of the hosts, if any
-                      required: [ hosts ]
+                        public:
+                          type: object
+                          description: How the public endpoint, i.e. ingestion, acknowledgements and health checks, is exposed. It's always served, on the gateway's port
+                          properties:
+                            httpRoute:
+                              type: object
+                              description: The Gateway API HTTPRoute that exposes the endpoint, through a Kubernetes Gateway of the cluster, if any
+                              properties:
+                                parentRefs:
+                                  type: array
+                                  minItems: 1
+                                  description: The Kubernetes Gateways the route attaches to
+                                  items:
+                                    type: object
+                                    properties:
+                                      name:
+                                        type: string
+                                        description: The name of the Kubernetes Gateway
+                                      namespace:
+                                        type: string
+                                        description: The namespace of the Kubernetes Gateway, if not the gateway's. Its listeners must then allow routes of the gateway's namespace
+                                      sectionName:
+                                        type: string
+                                        description: The listener of the Kubernetes Gateway to attach to, if not all of them
+                                    required: [ name ]
+                                hostnames:
+                                  type: array
+                                  description: The hostnames the route matches, if any. Defaults to those of the Kubernetes Gateways' listeners
+                                  items:
+                                    type: string
+                              required: [ parentRefs ]
+                            ingress:
+                              type: object
+                              description: The Kubernetes ingress that exposes the endpoint, if any. Its annotations are set by the operator's configuration only
+                              properties:
+                                className:
+                                  type: string
+                                  description: The ingress class to use. Defaults to the operator's configuration, or to the cluster's default class
+                                hosts:
+                                  type: array
+                                  minItems: 1
+                                  description: The hosts the endpoint is exposed on, whose every path routes to it
+                                  items:
+                                    type: string
+                                tlsSecretName:
+                                  type: string
+                                  description: The secret, in the gateway's namespace, that holds the TLS certificate of the hosts, if any
+                              required: [ hosts ]
+                        management:
+                          type: object
+                          description: Whether, on which port and how the management endpoint, i.e. the management API, the dashboard, its hubs and the MCP endpoint, is served and exposed, for the resources of the gateway's namespace only. It's never served on the public port
+                          properties:
+                            enabled:
+                              type: boolean
+                              description: Whether or not the gateway serves the management endpoint. Defaults to false
+                            port:
+                              type: integer
+                              minimum: 1
+                              maximum: 65535
+                              description: The port the management endpoint is served on. Defaults to the operator's configuration
+                            httpRoute:
+                              type: object
+                              description: The Gateway API HTTPRoute that exposes the endpoint, through a Kubernetes Gateway of the cluster, if any
+                              properties:
+                                parentRefs:
+                                  type: array
+                                  minItems: 1
+                                  description: The Kubernetes Gateways the route attaches to
+                                  items:
+                                    type: object
+                                    properties:
+                                      name:
+                                        type: string
+                                        description: The name of the Kubernetes Gateway
+                                      namespace:
+                                        type: string
+                                        description: The namespace of the Kubernetes Gateway, if not the gateway's. Its listeners must then allow routes of the gateway's namespace
+                                      sectionName:
+                                        type: string
+                                        description: The listener of the Kubernetes Gateway to attach to, if not all of them
+                                    required: [ name ]
+                                hostnames:
+                                  type: array
+                                  description: The hostnames the route matches, if any. Defaults to those of the Kubernetes Gateways' listeners
+                                  items:
+                                    type: string
+                              required: [ parentRefs ]
+                            ingress:
+                              type: object
+                              description: The Kubernetes ingress that exposes the endpoint, if any. Its annotations are set by the operator's configuration only
+                              properties:
+                                className:
+                                  type: string
+                                  description: The ingress class to use. Defaults to the operator's configuration, or to the cluster's default class
+                                hosts:
+                                  type: array
+                                  minItems: 1
+                                  description: The hosts the endpoint is exposed on, whose every path routes to it
+                                  items:
+                                    type: string
+                                tlsSecretName:
+                                  type: string
+                                  description: The secret, in the gateway's namespace, that holds the TLS certificate of the hosts, if any
+                              required: [ hosts ]
             status:
               type: object
               properties:

@@ -1,8 +1,9 @@
 {{- range $values := (include "cloud-streams.deployedInstances" (dict "root" . "component" "gateway") | fromJson).items }}
 {{- if $values.enabled }}
 {{- $selector := dict "root" $ "component" "gateway" "instance" $values }}
-{{- $managementPort := $values.managementApi.port | toString }}
-{{- $dedicated := and $values.managementApi.enabled (ne $managementPort "") }}
+{{- $management := $values.endpoints.management }}
+{{- $managementPort := int ($management.port | default 8081) }}
+{{- if and $management.enabled (eq $managementPort (int $values.port)) }}{{ fail (printf "the management endpoint of the gateway '%s' can't be served on its public port %v: set another 'endpoints.management.port'" $values.name $values.port) }}{{ end }}
 {{- $fullname := $values.objectName }}
 ---
 apiVersion: apps/v1
@@ -54,22 +55,22 @@ spec:
           ports:
             - name: http
               containerPort: {{ $values.port }}
-            {{- if $dedicated }}
+            {{- if $management.enabled }}
             - name: management
               containerPort: {{ $managementPort }}
             {{- end }}
           env:
             - name: ASPNETCORE_HTTP_PORTS
-              value: {{ if $dedicated }}{{ printf "%v;%s" $values.port $managementPort | quote }}{{ else }}{{ $values.port | quote }}{{ end }}
+              value: {{ if $management.enabled }}{{ printf "%v;%v" $values.port $managementPort | quote }}{{ else }}{{ $values.port | quote }}{{ end }}
             - name: CLOUDSTREAMS_GATEWAY_NAME
               value: {{ $values.name | quote }}
             - name: CLOUDSTREAMS_GATEWAY_NAMESPACE
               value: {{ $values.namespace | quote }}
             - name: ManagementApi__Enabled
-              value: {{ $values.managementApi.enabled | quote }}
-            {{- if $dedicated }}
+              value: {{ $management.enabled | toString | quote }}
+            {{- if $management.enabled }}
             - name: ManagementApi__Port
-              value: {{ $managementPort | quote }}
+              value: {{ $managementPort | toString | quote }}
             {{- end }}
             {{- with $.Values.retention.maxAge }}
             - name: Retention__MaxAge
@@ -134,36 +135,66 @@ spec:
     - name: http
       port: 80
       targetPort: http
-    {{- if $dedicated }}
+    {{- if $management.enabled }}
     - name: management
       port: {{ $managementPort }}
       targetPort: management
     {{- end }}
-{{- range $ingress := list (dict "key" "ingress" "suffix" "" "port" "http") (dict "key" "managementIngress" "suffix" "-management" "port" (ternary "management" "http" $dedicated)) }}
-{{- $values := index $.Values.gateway $ingress.key }}
-{{- if $values.enabled }}
+{{- /* each endpoint is exposed on its own port of the service, so that exposing the public one never exposes the management one */}}
+{{- range $endpoint := list (dict "values" $values.endpoints.public "enabled" true "suffix" "" "portName" "http" "servicePort" 80) (dict "values" $management "enabled" $management.enabled "suffix" "-management" "portName" "management" "servicePort" $managementPort) }}
+{{- if $endpoint.enabled }}
+{{- with $endpoint.values.httpRoute }}
+{{- if .enabled }}
 ---
-apiVersion: networking.k8s.io/v1
-kind: Ingress
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
 metadata:
-  name: {{ printf "%s%s" $fullname $ingress.suffix }}
+  name: {{ printf "%s%s" $fullname $endpoint.suffix }}
   labels:
     {{- include "cloud-streams.labels" $ | nindent 4 }}
     app.kubernetes.io/component: gateway
-  {{- with $values.annotations }}
+  {{- with .annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
-  {{- with $values.className }}
+  parentRefs:
+    {{- if not .parentRefs }}{{ fail (printf "the httpRoute of the endpoint '%s%s' requires its 'parentRefs', the Kubernetes Gateways it attaches to" $fullname $endpoint.suffix) }}{{ end }}
+    {{- toYaml .parentRefs | nindent 4 }}
+  {{- with .hostnames }}
+  hostnames:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - backendRefs:
+        - name: {{ $fullname }}
+          port: {{ $endpoint.servicePort }}
+{{- end }}
+{{- end }}
+{{- with $endpoint.values.ingress }}
+{{- if .enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ printf "%s%s" $fullname $endpoint.suffix }}
+  labels:
+    {{- include "cloud-streams.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: gateway
+  {{- with .annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .className }}
   ingressClassName: {{ . }}
   {{- end }}
-  {{- with $values.tls }}
+  {{- with .tls }}
   tls:
     {{- toYaml . | nindent 4 }}
   {{- end }}
   rules:
-    {{- range $values.hosts }}
+    {{- range .hosts }}
     - host: {{ .host | quote }}
       http:
         paths:
@@ -174,9 +205,11 @@ spec:
               service:
                 name: {{ $fullname }}
                 port:
-                  name: {{ $ingress.port }}
+                  name: {{ $endpoint.portName }}
           {{- end }}
     {{- end }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- if $values.podDisruptionBudget.enabled }}

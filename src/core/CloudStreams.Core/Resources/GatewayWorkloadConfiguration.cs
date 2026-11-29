@@ -22,16 +22,9 @@ public record GatewayWorkloadConfiguration
 {
 
     /// <summary>
-    /// Gets/sets a boolean indicating whether or not the gateway serves the management API and the dashboard, for the resources of its own namespace only.
-    /// Defaults to false
+    /// Gets/sets an object used to configure the gateway's endpoints: how the public one is exposed, and whether, where and how the management one is served
     /// </summary>
-    [DataMember(Order = 9, Name = "managementApi"), JsonPropertyOrder(9), JsonPropertyName("managementApi"), YamlMember(Order = 9, Alias = "managementApi")]
-    public virtual bool? ManagementApi { get; set; }
-
-    /// <summary>
-    /// Gets/sets an object used to configure the ingress that exposes the gateway's public endpoints, if any
-    /// </summary>
-    [DataMember(Order = 10, Name = "ingress"), JsonPropertyOrder(10), JsonPropertyName("ingress"), YamlMember(Order = 10, Alias = "ingress")]
-    public virtual IngressConfiguration? Ingress { get; set; }
+    [DataMember(Order = 9, Name = "endpoints"), JsonPropertyOrder(9), JsonPropertyName("endpoints"), YamlMember(Order = 9, Alias = "endpoints")]
+    public virtual GatewayEndpointConfiguration? Endpoints { get; set; }
 
 }

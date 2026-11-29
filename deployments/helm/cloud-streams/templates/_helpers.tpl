@@ -235,7 +235,8 @@ and brokers, and the chart only deploys the API, a gateway with the settings of 
 {{- $_ := set $values "namespace" (.root.Values.api.namespace | default "default") }}
 {{- $_ := set $values "objectName" (printf "%s-api" $fullname | trunc 63 | trimSuffix "-") }}
 {{- $_ := set $values "instanceLabel" "api" }}
-{{- $_ := set $values "managementApi" (dict "enabled" true "port" "") }}
+{{- /* the API serves the management endpoint, on its own port as any gateway */}}
+{{- $_ := set $values.endpoints.management "enabled" true }}
 {{- $instances = append $instances $values }}
 {{- end }}
 {{- toJson (dict "items" $instances) }}
@@ -277,4 +278,31 @@ and brokers, and the chart only deploys the API, a gateway with the settings of 
 {{/* The plural names of the kinds of Cloud Streams */}}
 {{- define "cloud-streams.kinds" -}}
 [ brokers, feeds, gateways, schemas, sinks, subscriptions ]
+{{- end }}
+
+{{/*
+The exposure of an endpoint, in the shape of a gateway resource's 'spec.workload.endpoints.<endpoint>', from the chart's values of that endpoint, as JSON:
+an enabled ingress becomes its hosts, class and TLS secret, and an enabled HTTPRoute its parents and hostnames
+*/}}
+{{- define "cloud-streams.resourceExposure" -}}
+{{- $exposure := dict }}
+{{- with .httpRoute }}
+{{- if .enabled }}
+{{- if not .parentRefs }}{{ fail "an enabled httpRoute requires its 'parentRefs', the Kubernetes Gateways it attaches to" }}{{ end }}
+{{- $route := dict "parentRefs" .parentRefs }}
+{{- with .hostnames }}{{ $_ := set $route "hostnames" . }}{{ end }}
+{{- $_ := set $exposure "httpRoute" $route }}
+{{- end }}
+{{- end }}
+{{- with .ingress }}
+{{- if .enabled }}
+{{- $hosts := list }}
+{{- range .hosts }}{{ $hosts = append $hosts .host }}{{ end }}
+{{- $ingress := dict "hosts" $hosts }}
+{{- with .className }}{{ $_ := set $ingress "className" . }}{{ end }}
+{{- with .tls }}{{ with first . }}{{ with .secretName }}{{ $_ := set $ingress "tlsSecretName" . }}{{ end }}{{ end }}{{ end }}
+{{- $_ := set $exposure "ingress" $ingress }}
+{{- end }}
+{{- end }}
+{{- toJson $exposure }}
 {{- end }}

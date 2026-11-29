@@ -110,15 +110,17 @@ A Helm chart, published with every release, deploys gateways and brokers. Kurren
 ```shell
 helm install cloud-streams oci://ghcr.io/neuroglia-io/charts/cloud-streams --version <release> \
   --set kurrentdb.connectionString='kurrentdb://kurrentdb:2113?tls=false' \
-  --set redis.connectionString='redis:6379' \
-  --set gateway.managementApi.port=8081
+  --set redis.connectionString='redis:6379'
 ```
 
 - **Kubernetes mode:** with `resources.store=kubernetes`, resources are Kubernetes custom resources, and an operator deploys gateways and brokers from them (see [Kubernetes-native mode](#kubernetes-native-mode)). The settings below describe the default, Redis mode.
 - **Defaults:** 2 replicas of each, non-root containers listening on 8080, pod disruption budgets, and probes on `/healthz/live` and `/healthz`.
 - **Namespaces:** by default, one gateway and one broker serve the `default` namespace. `gateways` and `brokers` list instead the gateways and brokers to deploy, each with its `name` and `namespace`, and any setting of `gateway` or `broker` to override, e.g. `gateways: [ { name: orders, namespace: tenant-a, replicaCount: 3 } ]` (see [Namespaces](#namespaces)). Each gets its own deployment, service and pod disruption budget, named `<release>-cloud-streams-gateway-<namespace>-<name>`.
 - **Connection strings:** they are kept in a secret. Pass `kurrentdb.existingSecret` and `redis.existingSecret` to use secrets of your own instead.
-- **Management API:** `gateway.managementApi.port` serves the management API and the dashboard on a port of their own. `gateway.ingress` then exposes only the public endpoints, and `gateway.managementIngress` exposes the management port, e.g. on an internal ingress class.
+- **Endpoints:** `gateway.endpoints` takes the shape of a gateway resource's `spec.workload.endpoints` (see [Exposure](#exposure)):
+  - **Public:** ingestion, acknowledgements and health checks, served on `gateway.port` and the service's port 80.
+  - **Management:** the management API and the dashboard, on `gateway.endpoints.management.port` (8081), never on the public port. `gateway.endpoints.management.enabled=false` turns it off on ingestion-only gateways.
+  - **Exposure:** each endpoint is exposed by a Gateway API HTTPRoute (`httpRoute`), an ingress (`ingress`), both, or only through the service, e.g. the public endpoint on a public Kubernetes Gateway and the management one on an internal ingress class.
 - **Retention:** `retention.maxAge` and `retention.maxCount` set the policy described under [Retention](#retention).
 - **Other settings**, such as authentication, are environment variables, set with `gateway.env` and `broker.env`, e.g. `{ name: Authentication__Dashboard__Enabled, value: "true" }`.
 - **Secrets** of authenticated endpoints are read by the providers `secrets.providers` lists (see [Transports](#transports)). `secrets.files` mounts Kubernetes secrets for the `file` provider. `secrets.kubernetes.rbac` lets the `kubernetes` provider read the release namespace's secrets. `secrets.vault` configures the `vault` provider. `secrets.sharedWith` lists the namespaces that may read shared secrets. Pods only mount their service account token when a provider needs it.
@@ -223,7 +225,7 @@ helm install cloud-streams oci://ghcr.io/neuroglia-io/charts/cloud-streams --ver
   --set brokers[0].name=orders,brokers[0].namespace=tenant-a
 ```
 
-- **Declared gateways and brokers:** `gateways` and `brokers` declare resources, which the operator creates once, with their namespaces, when they're missing. It never updates nor deletes them, so that they may be changed with `kubectl` or the dashboard. One deleted with `kubectl` isn't created again, unless its declaration changes: the operator records the declarations it created in the `<release>-operator-declarations` ConfigMap. An item's `replicaCount`, `resources`, scheduling settings, `managementApi.enabled` and `ingress` become the `workload` of its spec, and its `spec` is the rest of it.
+- **Declared gateways and brokers:** `gateways` and `brokers` declare resources, which the operator creates once, with their namespaces, when they're missing. It never updates nor deletes them, so that they may be changed with `kubectl` or the dashboard. One deleted with `kubectl` isn't created again, unless its declaration changes: the operator records the declarations it created in the `<release>-operator-declarations` ConfigMap. An item's `replicaCount`, `resources`, scheduling settings and `endpoints` become the `workload` of its spec, and its `spec` is the rest of it.
 - **Certificates of the webhook:** by default, the operator issues them with a CA of its own, stores them in the `<release>-operator-tls` secret, sets the webhook's CA bundle, and rotates them before they expire, without downtime. With `operator.webhook.certManager.enabled`, cert-manager issues them instead, with `operator.webhook.certManager.issuerRef` or a self-signed issuer, and its CA injector sets the bundle. GitOps tools should ignore the `caBundle` of the `ValidatingWebhookConfiguration`, which the chart doesn't set.
 - **Defaults of the workloads:** `operator.workloads.gateway` and `operator.workloads.broker` set the replicas, resources, ingress class and environment variables of the workloads the operator deploys, e.g. to configure authentication.
 - **Not supported in this mode:** `secrets.files`, and the `env`, `envFrom` and `fullnameOverride` of the items of `gateways` and `brokers`. The chart refuses them.
@@ -243,7 +245,7 @@ CloudStreams:
 
 **Workloads.** The operator deploys a gateway or a broker in the Kubernetes namespace of its resource, with objects named `<name>-gateway` or `<name>-broker`:
 - **Objects:** a deployment, a service, a pod disruption budget, an ingress for gateways that ask for one, a service account and its role binding, and a copy of the connection strings. They're owned by the resource: deleting the resource deletes them.
-- **`spec.workload`:** sets the replicas, the resources, the node selector, tolerations, affinity and topology spread constraints, and the pods' labels and annotations. For gateways, `managementApi: true` serves the management API and the dashboard for the gateway's namespace, and `ingress: { className, hosts, tlsSecretName }` exposes it. The image, the command, the environment and the service account can't be set there: whoever may edit a gateway could otherwise run any code with its rights.
+- **`spec.workload`:** sets the replicas, the resources, the node selector, tolerations, affinity and topology spread constraints, and the pods' labels and annotations. For gateways, `endpoints` serves and exposes their endpoints (see [Exposure](#exposure)). The image, the command, the environment and the service account can't be set there: whoever may edit a gateway could otherwise run any code with its rights.
 - **Status:** the operator reports `Ready`, `Progressing` and `Degraded` conditions, and the available replicas, which `kubectl get gateways` and the dashboard show, e.g. `kubectl wait --for=condition=Ready gateway/orders -n tenant-a`.
 - **External workloads:** a gateway or a broker that creates its own resource annotates it `cloud-streams.io/workload: external`, and the operator doesn't deploy it. The chart's API is one.
 
@@ -314,13 +316,13 @@ kubectl -n orders patch subscription billing --type merge -p '{"spec":{"suspende
 - **Installation:** `helm install` installs them. `helm upgrade` doesn't update them, so the operator does:
   - **Upgrades:** its leader applies the definitions of its version when it starts leading, with server-side apply, so upgrading the operator upgrades them, whichever tool deploys it. Gateways, brokers and declared resources are only reconciled once they're applied, so that no field is pruned.
   - **Versions:** each definition carries the version that applied it, in its `cloud-streams.io/version` annotation. A definition applied by a newer version is kept as it is, so that an older operator, e.g. of another release in the cluster, never removes its fields.
-  - **Rights:** the operator may get, create and patch the six definitions of Cloud Streams, and no other. On a cluster where it may not, set `operator.manageCustomResourceDefinitions=false`, and have an administrator run `kubectl apply --server-side -f deployments/helm/cloud-streams/crds` on every upgrade.
+  - **Rights:** the operator may get, create and patch the six definitions of Cloud Streams, and no other. On a cluster where it may not, set `operator.manageCustomResourceDefinitions=false`, and have an administrator run `kubectl apply --server-side --force-conflicts -f deployments/helm/cloud-streams/crds` on every upgrade.
   - **Redis mode:** there's no operator to update them, and nothing uses them: on a cluster where you may not create CRDs, install with `--skip-crds`.
 - **Startup check:** gateways, brokers and the API never create nor update them, and fail at startup if they aren't installed.
 - **Schemas:** Kubernetes only accepts structural schemas. Fields that can be an address or an object, such as endpoints and feeds, are kept as they are by Kubernetes, and checked by the validators of Cloud Streams. The API and the dashboard keep serving the richer definitions.
 
 **From the Redis mode.** The operator's image copies the namespaces and the resources of Redis into Kubernetes, with their status, so that subscriptions resume from their offsets:
-1. Install the CRDs: `kubectl apply --server-side -f deployments/helm/cloud-streams/crds`.
+1. Install the CRDs: `kubectl apply --server-side --force-conflicts -f deployments/helm/cloud-streams/crds`.
 2. Scale the brokers to 0, so that no offset moves during the copy.
 3. Copy the resources, with a kubeconfig whose user may create namespaces and the resources of Cloud Streams. `--dry-run` only tells what would be copied, and resources that already exist are skipped, so the copy may be run again:
 
@@ -331,9 +333,6 @@ kubectl -n orders patch subscription billing --type merge -p '{"spec":{"suspende
 
    The resources of the `default` namespace go to `--default-namespace`, which must be the chart's `resources.kubernetes.defaultNamespace`, by default the release's namespace.
 4. Upgrade the release with `resources.store=kubernetes`. The operator then deploys the gateways and brokers of the copied resources: the chart no longer does. In Redis mode, they're marked as deployed outside the operator (`cloud-streams.io/workload: external`): the copy drops that annotation.
-
-**Limits.**
-- **Management port:** the gateways the operator deploys serve the management API on their single port, when it's enabled.
 
 ### Delivery and retries
 
@@ -651,7 +650,37 @@ ForwardedHeaders:
 
 #### Exposure
 
-Gateways serve both the public endpoints (event ingestion, acknowledgements and health checks) and the management API (resources, hubs, MCP and the dashboard). The management API can be kept off the public network, either by serving it on a dedicated port that is not exposed, or by disabling it on ingestion-only replicas:
+Gateways serve two endpoints:
+- **Public:** event ingestion, acknowledgements and health checks.
+- **Management:** the management API, i.e. resources, hubs, MCP and the dashboard.
+
+On Kubernetes, the gateways the operator deploys and those the chart deploys serve the management endpoint on a port of its own, never on the public one. Exposing the public endpoint thus never exposes the management one. Each endpoint is exposed by a Gateway API HTTPRoute, by an ingress, by both, or only through the gateway's service. A gateway resource's `spec.workload.endpoints`:
+
+```yaml
+spec:
+  workload:
+    endpoints:
+      public:
+        httpRoute:
+          parentRefs: [ { name: public, namespace: infra } ]   # a Kubernetes Gateway of the cluster
+          hostnames: [ events.example.com ]
+      management:
+        enabled: true                    # false by default
+        port: 8081                       # the operator's 'operator.workloads.gateway.managementPort' by default
+        ingress:
+          className: internal
+          hosts: [ streams.internal.example.com ]
+          tlsSecretName: streams-internal-tls
+```
+
+- **HTTPRoutes:** the operator creates the route, `gateway.networking.k8s.io/v1`, and never the Kubernetes Gateway it attaches to, which belongs to the cluster's gateway controller. On a cluster without the Gateway API, a gateway that asks for a route is `Degraded`, with the reason.
+- **Ingresses:** their annotations are set by the operator's configuration only, `operator.workloads.gateway.ingressAnnotations`, since some ingress controllers read configuration snippets from them.
+- **Names:** the objects of the public endpoint are named after the workload, e.g. `orders-gateway`, and those of the management endpoint `orders-gateway-management`.
+- **The chart:** `gateway.endpoints` takes the same shape for the gateways it deploys, in Redis mode, and for the API, in Kubernetes mode. Its ingresses are described by hosts and paths, and its routes and ingresses may carry annotations.
+
+**Breaking changes:** `spec.workload.managementApi` and `spec.workload.ingress` are replaced by `spec.workload.endpoints.management.enabled` and `spec.workload.endpoints.public.ingress`. The chart's `gateway.managementApi`, `gateway.ingress` and `gateway.managementIngress` are replaced by `gateway.endpoints`. The management endpoint, enabled by default for the gateways the chart deploys and for the API, moves from their public port to port 8081, so the dashboard is no longer reachable on port 80 of their service.
+
+Outside Kubernetes, the management API is kept off the public network in the same way, by serving it on a dedicated port that is not exposed, or by disabling it on ingestion-only replicas:
 
 ```yaml
 ManagementApi:
