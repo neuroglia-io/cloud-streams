@@ -77,12 +77,13 @@
                     <th class="sticky-header">Source</th>
                     <th class="sticky-header">Type</th>
                     <th class="sticky-header">Subject</th>
+                    <th class="sticky-header"><span class="visually-hidden">Actions</span></th>
                 </tr>
             </thead>
             <tbody>
                 @if (records.Count == 0)
                 {
-                    <tr><td colspan="6" class="text-secondary">No cloud event matched.</td></tr>
+                    <tr><td colspan="7" class="text-secondary">No cloud event matched.</td></tr>
                 }
                 @foreach (var (record, e) in records)
                 {
@@ -93,6 +94,9 @@
                         <td>@e.Source</td>
                         <td>@e.Type</td>
                         <td>@e.Subject</td>
+                        <td class="text-end text-nowrap">
+                            <a class="btn btn-sm btn-outline-secondary" href="@Trace.View.Href(e.Id, e.Source.OriginalString, NamespaceContext.Current)" @onclick:stopPropagation title="Where did this event go?" aria-label="@($"Trace the event '{e.Id}'")"><i class="bi bi-signpost-2" aria-hidden="true"></i> Trace</a>
+                        </td>
                     </tr>
                 }
             </tbody>

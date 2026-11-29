@@ -1,0 +1,420 @@
+@namespace CloudStreams.Dashboard.Pages.CloudEvents.Trace
+@page "/events/trace"
+@using CloudStreams.Core.Resources
+@inherits StatefulComponent<View, CloudEventTraceStore, CloudEventTraceState>
+@inject NamespaceContext NamespaceContext
+@inject NavigationManager Navigation
+
+@* Tells where a cloud event went: how it was ingested, and what happened to it for every subscription of its namespace. The 'id', 'source' and 'namespace' query
+   parameters fill the form and trace the cloud event, which is how other pages link to it *@
+
+<ApplicationTitle HelpTopic="HelpTopicCatalog.Delivery">Where's my event?</ApplicationTitle>
+
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb small mb-2">
+        <li class="breadcrumb-item"><a href="events">Events</a></li>
+        @if (trace == null)
+        {
+            <li class="breadcrumb-item active" aria-current="page">Trace</li>
+        }
+        else
+        {
+            <li class="breadcrumb-item"><a href="events/trace">Trace</a></li>
+            <li class="breadcrumb-item active text-break" aria-current="page">@tracedNamespace / @trace.Event.Id</li>
+        }
+    </ol>
+</nav>
+
+<form class="card mb-3" role="search" aria-label="Trace a cloud event" @onsubmit="SubmitAsync" @onsubmit:preventDefault>
+    <div class="card-body">
+        <div class="row g-2 align-items-end">
+            <div class="col-md-3">
+                <label class="form-label small" for="trace-namespace">Namespace</label>
+                <select id="trace-namespace" class="form-select form-select-sm" value="@Store.EffectiveNamespace" @onchange="SelectNamespace" aria-describedby="trace-help">
+                    @foreach (var ns in NamespaceOptions)
+                    {
+                        <option value="@ns">@ns</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label small" for="trace-id">Id <span class="text-danger" aria-hidden="true">*</span></label>
+                <input id="trace-id" class="form-control form-control-sm font-monospace" required aria-required="true" placeholder="The id of the cloud event" autocomplete="off"
+                       @bind="id" @bind:after="() => Store.SetId(id)" />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label small" for="trace-source">Source</label>
+                <input id="trace-source" class="form-control form-control-sm font-monospace" placeholder="Optional, e.g. https://orders.example.com" autocomplete="off"
+                       @bind="source" @bind:after="() => Store.SetSource(source)" />
+            </div>
+            <div class="col-md-2 d-grid">
+                <button type="submit" class="btn btn-sm btn-primary" disabled="@tracing">
+                    @if (tracing)
+                    {
+                        <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span><span role="status">Tracing...</span>
+                    }
+                    else
+                    {
+                        <i class="bi bi-signpost-2" aria-hidden="true"></i> <text>Trace</text>
+                    }
+                </button>
+            </div>
+        </div>
+        <div id="trace-help" class="form-text">Looks the cloud event up among the most recent ones of the namespace, then tells what happened to it for each of its subscriptions. The source tells apart cloud events of different sources that have the same id.</div>
+    </div>
+</form>
+
+<div aria-live="polite">
+    @if (error != null)
+    {
+        @if (notFound)
+        {
+            <div class="alert alert-warning small d-flex gap-2" role="alert">
+                <i class="bi bi-search" aria-hidden="true"></i>
+                <div>
+                    <strong>Cloud event not found.</strong> @error
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="alert alert-danger small" role="alert">@error</div>
+        }
+    }
+</div>
+
+@if (trace != null)
+{
+    var concerned = trace.Subscriptions.Where(s => DeliveryOutcomeBadge.IsConcerned(s.Outcome)).ToList();
+    var notConcerned = trace.Subscriptions.Where(s => !DeliveryOutcomeBadge.IsConcerned(s.Outcome)).ToList();
+
+    <section class="card mb-3" aria-labelledby="ingestion-title">
+        <div class="card-header d-flex flex-wrap align-items-baseline gap-2">
+            <h2 id="ingestion-title" class="h6 mb-0"><i class="bi bi-box-arrow-in-right me-1" aria-hidden="true"></i>Ingestion</h2>
+            <span class="small text-secondary text-break">@trace.Event.Type from @trace.Event.Source</span>
+        </div>
+        <div class="card-body">
+            <dl class="row small mb-0">
+                <dt class="col-sm-3 col-lg-2">Offset</dt>
+                <dd class="col-sm-9 col-lg-10">@trace.Offset <span class="text-secondary">in the stream of the namespace '@tracedNamespace'</span></dd>
+                <dt class="col-sm-3 col-lg-2">Recorded</dt>
+                <dd class="col-sm-9 col-lg-10">
+                    @if (trace.RecordedAt is DateTimeOffset recordedAt)
+                    {
+                        <span>@recordedAt.LocalDateTime.ToString("G")</span> <span class="text-secondary">(@Pages.Partitions.View.Ago(recordedAt))</span>
+                    }
+                    else
+                    {
+                        <span class="text-secondary">unknown</span>
+                    }
+                </dd>
+                <dt class="col-sm-3 col-lg-2">Gateway</dt>
+                <dd class="col-sm-9 col-lg-10 text-break">
+                    @if (string.IsNullOrWhiteSpace(trace.Gateway))
+                    {
+                        <span class="text-secondary">unknown</span>
+                    }
+                    else
+                    {
+                        <code>@trace.Gateway</code>
+                    }
+                </dd>
+                <dt class="col-sm-3 col-lg-2">Partitions</dt>
+                <dd class="col-sm-9 col-lg-10">
+                    @if (trace.Partitions.Count == 0)
+                    {
+                        <span class="text-secondary">none</span>
+                    }
+                    else
+                    {
+                        <div class="d-flex flex-wrap gap-1">
+                            @foreach (var partition in trace.Partitions)
+                            {
+                                <a class="badge rounded-pill bg-primary-subtle text-primary-emphasis border border-primary-subtle text-decoration-none text-break text-wrap text-start"
+                                   href="@PartitionHref(partition)" title="@($"The events of the partition {PartitionTypeLabel(partition.Type)} '{partition.Id}'")">
+                                    <span class="fw-normal">@PartitionTypeLabel(partition.Type):</span> @partition.Id
+                                </a>
+                            }
+                        </div>
+                    }
+                </dd>
+                <dt class="col-sm-3 col-lg-2">Trace</dt>
+                <dd class="col-sm-9 col-lg-10 text-break">
+                    @if (string.IsNullOrWhiteSpace(trace.TraceId))
+                    {
+                        <span class="text-secondary">not traced</span>
+                    }
+                    else
+                    {
+                        <code>@trace.TraceId</code>
+                        @if (trace.TraceUri != null)
+                        {
+                            <a class="btn btn-sm btn-outline-secondary py-0 ms-2" href="@trace.TraceUri" target="_blank" rel="noopener noreferrer"><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i> Open trace</a>
+                        }
+                    }
+                </dd>
+            </dl>
+            <button type="button" class="btn btn-sm btn-link px-0 mt-2" aria-expanded="@(showEvent ? "true" : "false")" aria-controls="trace-event" @onclick="ToggleEvent">
+                <i class="bi @(showEvent ? "bi-chevron-down" : "bi-chevron-right")" aria-hidden="true"></i> @(showEvent ? "Hide the cloud event" : "Show the cloud event")
+            </button>
+            <div id="trace-event" hidden="@(!showEvent)">
+                @if (showEvent)
+                {
+                    <div class="border rounded p-2 mt-1">
+                        <CloudEventDetails CloudEvent="trace.Event" ReadOnly="true" Offset="trace.Offset" />
+                    </div>
+                }
+            </div>
+        </div>
+    </section>
+
+    <section aria-labelledby="subscriptions-title">
+        <div class="d-flex flex-wrap align-items-baseline gap-2 mb-2">
+            <h2 id="subscriptions-title" class="h6 mb-0">Subscriptions <span class="text-secondary fw-normal">(@trace.Subscriptions.Count)</span></h2>
+            @if (trace.Subscriptions.Count > 0)
+            {
+                <p class="small mb-0 trace-summary" role="status">
+                    @{ var first = true; }
+                    @foreach (var (outcome, count) in CloudEventTraceStore.Summarize(trace))
+                    {
+                        @if (!first)
+                        {
+                            <span class="text-secondary mx-1" aria-hidden="true">·</span>
+                        }
+                        first = false;
+                        <span class="text-nowrap"><i class="bi @DeliveryOutcomeBadge.IconClass(outcome) me-1 outcome-icon outcome-@OutcomeClass(outcome)" aria-hidden="true"></i>@count @DeliveryOutcomeBadge.Label(outcome)</span>
+                    }
+                </p>
+            }
+        </div>
+
+        @if (trace.Subscriptions.Count == 0)
+        {
+            <p class="text-secondary small">The namespace '@tracedNamespace' has no subscription: the cloud event has not been delivered to anyone.</p>
+        }
+        else
+        {
+            @if (concerned.Count == 0)
+            {
+                <p class="text-secondary small">None of the subscriptions of the namespace '@tracedNamespace' is concerned by the cloud event.</p>
+            }
+            else
+            {
+                <ul class="list-group mb-3">
+                    @foreach (var subscription in concerned)
+                    {
+                        @SubscriptionItem(subscription)
+                    }
+                </ul>
+            }
+            @if (notConcerned.Count > 0)
+            {
+                <button type="button" class="btn btn-sm btn-outline-secondary mb-2" aria-expanded="@(showNotConcerned ? "true" : "false")" aria-controls="trace-not-concerned" @onclick="Store.ToggleNotConcerned">
+                    <i class="bi @(showNotConcerned ? "bi-chevron-down" : "bi-chevron-right")" aria-hidden="true"></i> Not concerned (@notConcerned.Count)
+                </button>
+                <div id="trace-not-concerned" hidden="@(!showNotConcerned)">
+                    @if (showNotConcerned)
+                    {
+                        <ul class="list-group mb-3">
+                            @foreach (var subscription in notConcerned)
+                            {
+                                @SubscriptionItem(subscription)
+                            }
+                        </ul>
+                    }
+                </div>
+            }
+        }
+    </section>
+
+    <p class="small text-secondary mt-2 mb-0">
+        <i class="bi bi-info-circle me-1" aria-hidden="true"></i>
+        Outcomes are inferred from the state of the subscriptions: nothing is recorded per delivery. <em>Delivered</em> means that the subscription is past the cloud event, which an operator may have skipped, and a replayed subscription shows the state of its replay.
+    </p>
+}
+
+@code {
+
+    string? id;
+    string? source;
+    bool tracing;
+    CloudEventTrace? trace;
+    string? tracedNamespace;
+    string? error;
+    bool notFound;
+    bool showNotConcerned;
+    bool showEvent;
+    IReadOnlyList<string> namespaces = [];
+    (string? Id, string? Source)? traced;
+
+    /// <summary>
+    /// Gets/sets the id of the cloud event to trace, from the query string
+    /// </summary>
+    [SupplyParameterFromQuery(Name = "id")] public string? IdQuery { get; set; }
+
+    /// <summary>
+    /// Gets/sets the source of the cloud event to trace, from the query string
+    /// </summary>
+    [SupplyParameterFromQuery(Name = "source")] public string? SourceQuery { get; set; }
+
+    /// <summary>
+    /// Gets the address of the view, filled to trace the specified cloud event
+    /// </summary>
+    /// <param name="id">The id of the cloud event to trace</param>
+    /// <param name="source">The source of the cloud event to trace, if any</param>
+    /// <param name="namespace">The namespace of the cloud event, if any. The namespace selected in the dashboard is used if not set</param>
+    /// <returns>The address of the view, relative to the base address of the dashboard</returns>
+    public static string Href(string id, string? source = null, string? @namespace = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        var href = $"events/trace?id={Uri.EscapeDataString(id)}";
+        if (!string.IsNullOrWhiteSpace(source)) href += $"&source={Uri.EscapeDataString(source)}";
+        if (!string.IsNullOrWhiteSpace(@namespace)) href += $"&namespace={Uri.EscapeDataString(@namespace)}";
+        return href;
+    }
+
+    /// <inheritdoc/>
+    protected override async Task OnInitializedAsync()
+    {
+        await base.OnInitializedAsync().ConfigureAwait(false);
+        Store.Id.Subscribe(value => OnStateChanged(_ => id = value), CancellationTokenSource.Token);
+        Store.Source.Subscribe(value => OnStateChanged(_ => source = value), CancellationTokenSource.Token);
+        Store.Tracing.Subscribe(value => OnStateChanged(_ => tracing = value), CancellationTokenSource.Token);
+        Store.Trace.Subscribe(value => OnStateChanged(_ =>
+        {
+            trace = value;
+            showEvent = false;
+        }), CancellationTokenSource.Token);
+        Store.Namespace.Subscribe(value => OnStateChanged(_ => tracedNamespace = value), CancellationTokenSource.Token);
+        Store.Error.Subscribe(value => OnStateChanged(_ => error = value), CancellationTokenSource.Token);
+        Store.NotFound.Subscribe(value => OnStateChanged(_ => notFound = value), CancellationTokenSource.Token);
+        Store.ShowNotConcerned.Subscribe(value => OnStateChanged(_ => showNotConcerned = value), CancellationTokenSource.Token);
+        NamespaceContext.Namespaces.Subscribe(value => InvokeAsync(() => OnStateChanged(_ => namespaces = value)), CancellationTokenSource.Token);
+    }
+
+    /// <inheritdoc/>
+    protected override async Task OnParametersSetAsync()
+    {
+        await base.OnParametersSetAsync();
+        var query = Normalize(IdQuery, SourceQuery);
+        if (query == traced) return;
+        Store.Prefill(query.Id, query.Source);
+        if (query.Id == null) return;
+        traced = query;
+        await Store.TraceAsync();
+    }
+
+    /// <summary>
+    /// Traces the cloud event of the form, and puts it in the address of the view, so that the trace can be linked to
+    /// </summary>
+    async Task SubmitAsync()
+    {
+        var query = Normalize(id, source);
+        if (query.Id != null)
+        {
+            traced = query;
+            var href = Href(query.Id, query.Source, NamespaceContext.Current);
+            var current = Navigation.ToBaseRelativePath(Navigation.Uri);
+            if (current != href) Navigation.NavigateTo(href);
+        }
+        await Store.TraceAsync();
+    }
+
+    /// <summary>
+    /// Selects the namespace to trace cloud events in, keeping the cloud event of the form, which is traced again in that namespace
+    /// </summary>
+    void SelectNamespace(ChangeEventArgs e)
+    {
+        var @namespace = e.Value?.ToString();
+        if (string.IsNullOrWhiteSpace(@namespace) || @namespace == NamespaceContext.Current) return;
+        var query = Normalize(id, source);
+        // the namespace selector of the layout selects the namespace of the address, which creates the view anew
+        Navigation.NavigateTo(query.Id == null ? $"events/trace?namespace={Uri.EscapeDataString(@namespace)}" : Href(query.Id, query.Source, @namespace));
+    }
+
+    IEnumerable<string> NamespaceOptions => namespaces.Contains(Store.EffectiveNamespace) ? namespaces : [Store.EffectiveNamespace, .. namespaces];
+
+    void ToggleEvent() => OnStateChanged(_ => showEvent = !showEvent);
+
+    static (string? Id, string? Source) Normalize(string? id, string? source) => (string.IsNullOrWhiteSpace(id) ? null : id.Trim(), string.IsNullOrWhiteSpace(source) ? null : source.Trim());
+
+    string PartitionHref(PartitionReference partition) => $"events?partitionType={partition.Type}&partitionId={Uri.EscapeDataString(partition.Id)}&namespace={Uri.EscapeDataString(tracedNamespace ?? Store.EffectiveNamespace)}";
+
+    string SubscriptionHref(string name) => $"subscriptions/{Uri.EscapeDataString(tracedNamespace ?? Store.EffectiveNamespace)}/{Uri.EscapeDataString(name)}";
+
+    static string PartitionTypeLabel(CloudEventPartitionType type) => type switch
+    {
+        CloudEventPartitionType.BySource => "source",
+        CloudEventPartitionType.ByType => "type",
+        CloudEventPartitionType.BySubject => "subject",
+        CloudEventPartitionType.ByCorrelationId => "correlation",
+        CloudEventPartitionType.ByCausationId => "causation",
+        _ => type.ToString()
+    };
+
+    static string OutcomeClass(CloudEventDeliveryOutcome outcome) => DeliveryOutcomeBadge.Label(outcome).Replace(' ', '-');
+
+    RenderFragment SubscriptionItem(SubscriptionDeliveryTrace subscription) => __builder =>
+    {
+        <li class="list-group-item trace-subscription outcome-@OutcomeClass(subscription.Outcome)" @key="subscription.Name">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <a class="fw-semibold text-break" href="@SubscriptionHref(subscription.Name)">@subscription.Name</a>
+                <DeliveryOutcomeBadge Outcome="subscription.Outcome" Title="@subscription.Detail" />
+                @if (subscription.Suspended)
+                {
+                    <span class="badge text-bg-warning"><i class="bi bi-pause-circle" aria-hidden="true"></i> suspended</span>
+                }
+                @if (subscription.Outcome == CloudEventDeliveryOutcome.Pending && subscription.Ahead is ulong ahead)
+                {
+                    <span class="badge rounded-pill bg-info-subtle text-info-emphasis border border-info-subtle" title="The amount of cloud events the subscription has yet to handle before this one">@ahead.ToString("N0") ahead</span>
+                }
+                <span class="ms-md-auto small text-secondary d-flex flex-wrap gap-3">
+                    @if (!string.IsNullOrWhiteSpace(subscription.Stream))
+                    {
+                        <span class="text-break" title="The stream or partition the subscription consumes"><i class="bi bi-diagram-3 me-1" aria-hidden="true"></i><code>@subscription.Stream</code></span>
+                    }
+                    @if (subscription.Offset is ulong offset)
+                    {
+                        <span title="The offset of the cloud event in the stream or partition the subscription consumes">offset <strong class="text-body">@offset</strong></span>
+                    }
+                    @if (subscription.AckedOffset is ulong acked)
+                    {
+                        <span title="The offset of the next cloud event the subscription is to deliver">acked <strong class="text-body">@acked</strong></span>
+                    }
+                </span>
+            </div>
+            @if (!string.IsNullOrWhiteSpace(subscription.Detail))
+            {
+                <p class="small mb-0 mt-1">@subscription.Detail</p>
+            }
+            @if (subscription.Outcome == CloudEventDeliveryOutcome.DeadLettered && subscription.DeadLetter is { } deadLetter)
+            {
+                <div class="trace-problem small mt-2 p-2 rounded border border-danger-subtle bg-danger-subtle text-danger-emphasis">
+                    <div class="d-flex flex-wrap align-items-baseline gap-2">
+                        <strong>@(deadLetter.Reason?.Title ?? "Dead-lettered")</strong>
+                        <span class="text-secondary-emphasis" title="@deadLetter.DeadLetteredAt.LocalDateTime.ToString("G")">dead-lettered @Pages.Partitions.View.Ago(deadLetter.DeadLetteredAt)</span>
+                        <a class="ms-auto link-danger" href="@($"{SubscriptionHref(subscription.Name)}#failures-title")">Failure history <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(deadLetter.Reason?.Detail))
+                    {
+                        <pre class="mb-0 mt-1"><code>@deadLetter.Reason.Detail</code></pre>
+                    }
+                </div>
+            }
+            @if (subscription.Outcome == CloudEventDeliveryOutcome.Faulted && subscription.Fault is { } fault)
+            {
+                <div class="trace-problem small mt-2 p-2 rounded border border-danger-subtle bg-danger-subtle text-danger-emphasis">
+                    <div class="d-flex flex-wrap align-items-baseline gap-2">
+                        <strong>@(fault.Title ?? "Faulted")</strong>
+                        <a class="ms-auto link-danger" href="@SubscriptionHref(subscription.Name)">Retry or skip it <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(fault.Detail))
+                    {
+                        <pre class="mb-0 mt-1"><code>@fault.Detail</code></pre>
+                    }
+                </div>
+            }
+        </li>
+    };
+
+}

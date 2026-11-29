@@ -2,6 +2,7 @@
 @using CloudStreams.Dashboard.Components.TimelineStateManagement
 @inherits StatefulComponent<Timeline, TimelineStore, TimelineState>
 @implements IAsyncDisposable
+@inject NamespaceContext NamespaceContext
 
 <div class="timeline-container">
     <div class="controls">
@@ -45,7 +46,9 @@
             {
                 <div class="card">
                     <div class="card-header text-primary">
-                        @cloudEvent.Time?.LocalDateTime.ToString("R") <Button Color="ButtonColor.Light" Outline="true" Size="ButtonSize.Small" @onclick="_ => DeselectCloudEvent(cloudEvent)" Class="float-end"><Icon Name="IconName.X" /></Button>
+                        @cloudEvent.Time?.LocalDateTime.ToString("R")
+                        <a class="btn btn-sm btn-outline-secondary float-end ms-1" href="@Pages.CloudEvents.Trace.View.Href(cloudEvent.Id, cloudEvent.Source.OriginalString, NamespaceContext.Current)" title="Where did this event go?" aria-label="@($"Trace the event '{cloudEvent.Id}'")"><i class="bi bi-signpost-2" aria-hidden="true"></i> Trace</a>
+                        <Button Color="ButtonColor.Light" Outline="true" Size="ButtonSize.Small" @onclick="_ => DeselectCloudEvent(cloudEvent)" Class="float-end"><Icon Name="IconName.X" /></Button>
                     </div>
                     <div class="card-body">
                         <TimelineCloudEventDetails CloudEvent="cloudEvent" OnPartitionClick="Store.TryAddPartitionReadOption"/>

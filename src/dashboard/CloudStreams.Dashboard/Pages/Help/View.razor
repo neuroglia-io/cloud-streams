@@ -133,6 +133,7 @@ spec:
             <li>The subscription's <code>status.stream.ackedOffset</code> is the offset of the next event to deliver. It only moves once events are acknowledged, so an event may be delivered more than once: subscribers should be idempotent.</li>
             <li>A subscriber that needs time responds <code>202 Accepted</code>, and acknowledges the event later, at the URI of the <code>cloudstreams-ack-uri</code> header, with the token of the <code>cloudstreams-ack-token</code> header. Delivery waits for it, up to a timeout.</li>
             <li>The <em>lag</em> of a subscription is the number of events it still has to deliver.</li>
+            <li>To find out what happened to a given event, <a href="events/trace">trace it</a>: the trace tells, for each subscription, whether the event was delivered, is pending, faulted it, was dead-lettered, or does not concern it.</li>
         </ul>
     </text>)
 

@@ -1,0 +1,94 @@
+@namespace CloudStreams.Dashboard.Components
+
+@* Shows what happened to a cloud event for a subscription, as traced, with an icon and a word, never by color alone (see #198) *@
+<span class="badge @ColorClass(Outcome)" title="@Title">
+    <i class="bi @IconClass(Outcome)" aria-hidden="true"></i> @Label(Outcome)
+</span>
+
+@code {
+
+    /// <summary>
+    /// Gets/sets the outcome to show
+    /// </summary>
+    [Parameter] public CloudEventDeliveryOutcome Outcome { get; set; }
+
+    /// <summary>
+    /// Gets/sets a description of the outcome, if any, shown as a tooltip
+    /// </summary>
+    [Parameter] public string? Title { get; set; }
+
+    /// <summary>
+    /// Gets the outcomes in the order they are summarized: those of the subscriptions concerned by a cloud event, in the order the trace lists them, then the others
+    /// </summary>
+    public static IReadOnlyList<CloudEventDeliveryOutcome> Order { get; } =
+    [
+        CloudEventDeliveryOutcome.Pending,
+        CloudEventDeliveryOutcome.AwaitingAcknowledgement,
+        CloudEventDeliveryOutcome.Faulted,
+        CloudEventDeliveryOutcome.DeadLettered,
+        CloudEventDeliveryOutcome.Delivered,
+        CloudEventDeliveryOutcome.Unknown,
+        CloudEventDeliveryOutcome.FilteredOut,
+        CloudEventDeliveryOutcome.NotSubscribed,
+        CloudEventDeliveryOutcome.NotSelected
+    ];
+
+    /// <summary>
+    /// Determines whether or not a subscription with the specified outcome is concerned by the cloud event: whether it is, was or will be delivered to it
+    /// </summary>
+    /// <param name="outcome">The outcome to check</param>
+    /// <returns>A boolean indicating whether or not the subscription is concerned by the cloud event</returns>
+    public static bool IsConcerned(CloudEventDeliveryOutcome outcome) => outcome is not (CloudEventDeliveryOutcome.NotSelected or CloudEventDeliveryOutcome.FilteredOut or CloudEventDeliveryOutcome.NotSubscribed);
+
+    /// <summary>
+    /// Gets the word that describes the specified outcome
+    /// </summary>
+    /// <param name="outcome">The outcome to describe</param>
+    /// <returns>The word that describes the outcome</returns>
+    public static string Label(CloudEventDeliveryOutcome outcome) => outcome switch
+    {
+        CloudEventDeliveryOutcome.NotSelected => "not selected",
+        CloudEventDeliveryOutcome.FilteredOut => "filtered out",
+        CloudEventDeliveryOutcome.NotSubscribed => "not subscribed",
+        CloudEventDeliveryOutcome.Pending => "pending",
+        CloudEventDeliveryOutcome.AwaitingAcknowledgement => "awaiting ack",
+        CloudEventDeliveryOutcome.Faulted => "faulted",
+        CloudEventDeliveryOutcome.DeadLettered => "dead-lettered",
+        CloudEventDeliveryOutcome.Delivered => "delivered",
+        _ => "unknown"
+    };
+
+    /// <summary>
+    /// Gets the classes that color the badge of the specified outcome
+    /// </summary>
+    /// <param name="outcome">The outcome to color</param>
+    /// <returns>The classes that color the badge of the outcome</returns>
+    public static string ColorClass(CloudEventDeliveryOutcome outcome) => outcome switch
+    {
+        CloudEventDeliveryOutcome.Delivered => "text-bg-success",
+        CloudEventDeliveryOutcome.Pending => "text-bg-info",
+        CloudEventDeliveryOutcome.AwaitingAcknowledgement => "text-bg-warning",
+        CloudEventDeliveryOutcome.Faulted or CloudEventDeliveryOutcome.DeadLettered => "text-bg-danger",
+        CloudEventDeliveryOutcome.NotSelected or CloudEventDeliveryOutcome.FilteredOut or CloudEventDeliveryOutcome.NotSubscribed => "bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle",
+        _ => "text-bg-secondary"
+    };
+
+    /// <summary>
+    /// Gets the class of the icon of the specified outcome
+    /// </summary>
+    /// <param name="outcome">The outcome to get the icon of</param>
+    /// <returns>The class of the icon of the outcome</returns>
+    public static string IconClass(CloudEventDeliveryOutcome outcome) => outcome switch
+    {
+        CloudEventDeliveryOutcome.NotSelected => "bi-signpost-split",
+        CloudEventDeliveryOutcome.FilteredOut => "bi-funnel",
+        CloudEventDeliveryOutcome.NotSubscribed => "bi-skip-backward",
+        CloudEventDeliveryOutcome.Pending => "bi-hourglass-split",
+        CloudEventDeliveryOutcome.AwaitingAcknowledgement => "bi-hourglass",
+        CloudEventDeliveryOutcome.Faulted => "bi-exclamation-octagon",
+        CloudEventDeliveryOutcome.DeadLettered => "bi-envelope-x",
+        CloudEventDeliveryOutcome.Delivered => "bi-check-circle",
+        _ => "bi-question-circle"
+    };
+
+}
