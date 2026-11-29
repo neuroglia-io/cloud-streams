@@ -21,8 +21,10 @@
                     <EndpointInput Id="@FieldId("endpoint")" Label="Feed" Signable="false" Value="Model.Spec.Endpoint" ValueChanged="e => Model.Spec.Endpoint = e!" UriError="@ErrorOf("endpoint")" Placeholder="kafka://kafka:9092/orders" />
                 </ChildContent>
                 <HelpContent>
-                    Where events are consumed from: a Kafka topic (<code>kafka://kafka:9092/orders</code>), a NATS subject (<code>nats://nats:4222/orders.&gt;?jetstream=true</code>) or an
-                    AMQP queue (<code>amqp://rabbitmq/?queue=orders</code>). Replicas of a gateway share its consumption.
+                    Where events are consumed from: a Kafka topic (<code>kafka://kafka:9092/orders</code>), a NATS subject (<code>nats://nats:4222/orders.&gt;?jetstream=true</code>), an
+                    AMQP queue (<code>amqp://rabbitmq/?queue=orders</code>), a PostgreSQL outbox table (<code>postgres://db/orders?outbox=cloudevents_outbox</code>) or the changes of the
+                    tables of a PostgreSQL publication (<code>postgres://db/orders?publication=orders</code>). Replicas of a gateway share its consumption, except that only one of them
+                    consumes a PostgreSQL feed at a time, so that its order is kept.
                 </HelpContent>
             </FormField>
             <FormField Id="@FieldId("labels")" Label="Labels" Help="Optional.">

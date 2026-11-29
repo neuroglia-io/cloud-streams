@@ -24,6 +24,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Testcontainers.Kafka;
+using Testcontainers.PostgreSql;
 using Testcontainers.RabbitMq;
 using Testcontainers.Redis;
 using Xunit;
@@ -47,6 +48,7 @@ public sealed class CloudStreamsFixture
     const string RabbitMqImage = "rabbitmq:4.1-alpine";
     const string NatsImage = "nats:2.11-alpine";
     const string VaultImage = "hashicorp/vault:1.18";
+    const string PostgresImage = "postgres:17-alpine";
 
     /// <summary>
     /// Gets the root token of Vault, which runs in development mode
@@ -70,6 +72,13 @@ public sealed class CloudStreamsFixture
     /// </summary>
     public const string SigningSecret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
 
+    /// <summary>
+    /// Gets the name of the secret that holds the credentials of PostgreSQL, which the gateway reads from its environment
+    /// </summary>
+    public const string PostgresSecret = "postgres";
+    const string PostgresUser = "cloud-streams";
+    const string PostgresPassword = "e2e-secret";
+
     readonly RedisContainer _redis = new RedisBuilder(RedisImage).Build();
     readonly IContainer _kurrentDB = new ContainerBuilder(KurrentDBImage)
         .WithEnvironment("KURRENTDB_INSECURE", "true")
@@ -87,6 +96,8 @@ public sealed class CloudStreamsFixture
         .WithPortBinding(8200, true)
         .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(request => request.ForPort(8200).ForPath("/v1/sys/health")))
         .Build();
+    // logical replication requires the logical WAL level, which change data capture feeds rely on
+    readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder(PostgresImage).WithDatabase("orders").WithUsername(PostgresUser).WithPassword(PostgresPassword).WithCommand("-c", "wal_level=logical").Build();
     readonly IContainer _nats = new ContainerBuilder(NatsImage)
         .WithCommand("--jetstream")
         .WithPortBinding(4222, true)
@@ -135,6 +146,16 @@ public sealed class CloudStreamsFixture
     public string RabbitMqConnectionString => this._rabbitMq.GetConnectionString();
 
     /// <summary>
+    /// Gets the address of the PostgreSQL server, as <c>host:port</c>
+    /// </summary>
+    public string PostgresServer { get; private set; } = null!;
+
+    /// <summary>
+    /// Gets the connection string of PostgreSQL, with its credentials, which the tests use to create tables and to write to them
+    /// </summary>
+    public string PostgresConnectionString => this._postgres.GetConnectionString();
+
+    /// <summary>
     /// Gets the connection string of Redis, which holds the leases of the subscriptions
     /// </summary>
     public string RedisConnectionString => this._redis.GetConnectionString();
@@ -180,12 +201,13 @@ public sealed class CloudStreamsFixture
     {
         // a container that never becomes ready fails the run, rather than hanging it
         using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-        await Task.WhenAll(this._redis.StartAsync(startup.Token), this._kurrentDB.StartAsync(startup.Token), this._kafka.StartAsync(startup.Token), this._rabbitMq.StartAsync(startup.Token), this._nats.StartAsync(startup.Token), this._vault.StartAsync(startup.Token), this.Subscriber.StartAsync());
+        await Task.WhenAll(this._redis.StartAsync(startup.Token), this._kurrentDB.StartAsync(startup.Token), this._kafka.StartAsync(startup.Token), this._rabbitMq.StartAsync(startup.Token), this._nats.StartAsync(startup.Token), this._vault.StartAsync(startup.Token), this._postgres.StartAsync(startup.Token), this.Subscriber.StartAsync());
         this.VaultUri = new($"http://{this._vault.Hostname}:{this._vault.GetMappedPublicPort(8200)}/");
         var bootstrapAddress = this._kafka.GetBootstrapAddress();
         this.KafkaServer = new Uri(bootstrapAddress.Contains("://") ? bootstrapAddress : $"kafka://{bootstrapAddress}").Authority;
         this.NatsServer = $"{this._nats.Hostname}:{this._nats.GetMappedPublicPort(4222)}";
         this.RabbitMqServer = $"{this._rabbitMq.Hostname}:{this._rabbitMq.GetMappedPublicPort(5672)}";
+        this.PostgresServer = $"{this._postgres.Hostname}:{this._postgres.GetMappedPublicPort(5432)}";
         var environment = new Dictionary<string, string>()
         {
             ["ASPNETCORE_ENVIRONMENT"] = "Development",
@@ -195,6 +217,8 @@ public sealed class CloudStreamsFixture
             [$"CLOUDSTREAMS_SECRETS__{RabbitMqSecret.ToUpperInvariant()}__USERNAME"] = RabbitMqUser,
             [$"CLOUDSTREAMS_SECRETS__{RabbitMqSecret.ToUpperInvariant()}__PASSWORD"] = RabbitMqPassword,
             [$"CLOUDSTREAMS_SECRETS__{SigningSecretName.ToUpperInvariant()}__SECRET"] = SigningSecret,
+            [$"CLOUDSTREAMS_SECRETS__{PostgresSecret.ToUpperInvariant()}__USERNAME"] = PostgresUser,
+            [$"CLOUDSTREAMS_SECRETS__{PostgresSecret.ToUpperInvariant()}__PASSWORD"] = PostgresPassword,
             ["CloudStreams__Secrets__Providers__0"] = "env",
             ["CloudStreams__Secrets__Providers__1"] = "vault",
             ["CloudStreams__Secrets__Vault__Address"] = this.VaultUri.ToString(),
@@ -223,7 +247,7 @@ public sealed class CloudStreamsFixture
         foreach (var process in this._processes) process.Dispose();
         this.Gateway?.Dispose();
         await this.Subscriber.DisposeAsync();
-        await Task.WhenAll(this._redis.DisposeAsync().AsTask(), this._kurrentDB.DisposeAsync().AsTask(), this._kafka.DisposeAsync().AsTask(), this._rabbitMq.DisposeAsync().AsTask(), this._nats.DisposeAsync().AsTask(), this._vault.DisposeAsync().AsTask());
+        await Task.WhenAll(this._redis.DisposeAsync().AsTask(), this._kurrentDB.DisposeAsync().AsTask(), this._kafka.DisposeAsync().AsTask(), this._rabbitMq.DisposeAsync().AsTask(), this._nats.DisposeAsync().AsTask(), this._vault.DisposeAsync().AsTask(), this._postgres.DisposeAsync().AsTask());
     }
 
     /// <summary>

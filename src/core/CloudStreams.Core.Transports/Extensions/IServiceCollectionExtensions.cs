@@ -65,6 +65,7 @@ public static class IServiceCollectionExtensions
         services.TryAddSingleton<NatsTransport>();
         services.TryAddSingleton<AmqpTransport>();
         services.TryAddSingleton<CloudStreamsBridge>();
+        services.TryAddSingleton<PostgresTransport>();
         services.AddSingleton<ICloudEventSink>(provider => provider.GetRequiredService<KafkaTransport>());
         services.AddSingleton<ICloudEventSink>(provider => provider.GetRequiredService<NatsTransport>());
         services.AddSingleton<ICloudEventSink>(provider => provider.GetRequiredService<AmqpTransport>());
@@ -72,6 +73,7 @@ public static class IServiceCollectionExtensions
         services.AddSingleton<ICloudEventFeedConsumer>(provider => provider.GetRequiredService<KafkaTransport>());
         services.AddSingleton<ICloudEventFeedConsumer>(provider => provider.GetRequiredService<NatsTransport>());
         services.AddSingleton<ICloudEventFeedConsumer>(provider => provider.GetRequiredService<AmqpTransport>());
+        services.AddSingleton<ICloudEventFeedConsumer>(provider => provider.GetRequiredService<PostgresTransport>());
         return services;
     }
 

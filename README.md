@@ -37,7 +37,7 @@ As event-driven architectures have become more popular, so too have the challeng
 - **Filtering**: Cloud Streams provides powerful filtering capabilities, allowing users to filter cloud events based on declarative rules, in CloudEvents SQL, on attributes or with jq expressions. This ensures that only relevant data is captured and processed, reducing processing time and improving overall system performance.
 - **Persistence**: Cloud Streams ensures that all consumed cloud events are persisted, guaranteeing that data is not lost and will eventually be delivered to the appropriate consumers. This feature is especially useful for mission-critical applications where data loss is not acceptable.
 - **Routing**: Cloud Streams provides flexible routing capabilities, allowing users to route cloud events based on declarative rules. This ensures that data is sent to the correct consumers, reducing data processing errors and improving system efficiency.
-- **Transports**: Cloud Streams delivers cloud events over HTTP, to Kafka topics, NATS subjects, AMQP exchanges and other Cloud Streams instances, and consumes them over HTTP and from Kafka topics, NATS subjects and AMQP queues.
+- **Transports**: Cloud Streams delivers cloud events over HTTP, to Kafka topics, NATS subjects, AMQP exchanges and other Cloud Streams instances, and consumes them over HTTP and from Kafka topics, NATS subjects, AMQP queues, and PostgreSQL outboxes and changes.
 - **Signed deliveries**: Cloud Streams signs the deliveries of the endpoints that ask for it following the Standard Webhooks specification, so that subscribers can verify them with off-the-shelf libraries, and its gateways verify the signatures of their publishers the same way.
 - **Mutations**: Cloud Streams offers the capability to modify incoming events prior to sending them to subscribers, which allows for backward compatibility and the ability to remove or transform sensitive data.
 - **Fault Tolerance**: Cloud Streams provides fault tolerance by implementing atomic, configurable retry policies that enable brokers to resend missed events to a consumer that was previously unavailable or that responded with a non-success status code. This ensures that all missed events are eventually received by the consumer in the order they were originally posted. The retry policy enables potential errors to be fixed at the consumer level, without the risk of losing data.
@@ -971,7 +971,7 @@ Deleting a sink or a feed in use is allowed. What refers to it then fails to del
 
 | Policy | Values | Transports |
 |---|---|---|
-| `basic` | `username`, `password` | HTTP (`Basic` authorization), Kafka (SASL `PLAIN`, or the `mechanism` of the address), NATS, AMQP |
+| `basic` | `username`, `password` | HTTP (`Basic` authorization), Kafka (SASL `PLAIN`, or the `mechanism` of the address), NATS, AMQP, PostgreSQL |
 | `bearer` | `token` | HTTP, Cloud Streams, Kafka (SASL `OAUTHBEARER`), NATS (token), AMQP (as the password, with RabbitMQ's OAuth2 plugin) |
 | `apiKey` | `key`, `header` (`X-Api-Key` by default) | HTTP, Cloud Streams |
 | `oauth2` | `authority`, `grant` (`client_credentials` or `password`), `client.id`, `client.secret`, `client.authentication`, `scopes`, `audiences`, `username`, `password`, `endpoints.token` (`/oauth2/token` by default) | HTTP, Cloud Streams, Kafka, AMQP |
@@ -1032,6 +1032,9 @@ Whoever can edit a subscription can make the broker send the secrets it can read
   - `exchange` names the exchange to deliver to, which may be empty for the default exchange. `routingKey` sets the routing key, the event's type by default.
   - `queue` names the queue to consume.
 - **Cloud Streams:** the path is that of the other gateway, if it is served under one, and `tls=false` connects over HTTP.
+- **PostgreSQL** (feeds only, see [PostgreSQL feeds](#postgresql-feeds)): the path is the database, and `sslmode` is that of PostgreSQL (`disable`, `allow`, `prefer`, `require`, `verify-ca` or `verify-full`).
+  - `outbox` names the outbox table to consume, as `[schema.]table`. `keep` names the column to set, rather than deleting rows, `notify` the channel to listen to, and `batch` how many rows to read at once, 100 by default.
+  - `publication` names the publication whose changes to capture. `slot` names the replication slot, `cloudstreams_{gateway}_{namespace}_{feed}` by default, and `typeprefix` prefixes the type of the events.
 
 Addresses never carry credentials: one such as `amqp://user:password@rabbitmq` is refused.
 
@@ -1058,6 +1061,67 @@ Addresses never carry credentials: one such as `amqp://user:password@rabbitmq` i
 - **Retries:** a message whose event could not be stored for now is consumed again, with a growing delay, so that no event is lost. That happens when the event is rate limited, or when the event store is unavailable. Kafka retries the message in place, which keeps its partition in order. JetStream and AMQP redeliver it.
 - **Shared consumption:** replicas of a gateway share a feed, as a Kafka consumer group, a NATS queue group or a durable JetStream consumer, or competing AMQP consumers.
 - **Failed consumption:** a feed whose consumption fails, e.g. because its server is unreachable, is consumed again after a delay that grows up to a minute.
+
+#### PostgreSQL feeds
+
+Gateways turn what happens in a PostgreSQL database into cloud events, without Debezium nor a message broker, in either of two ways.
+
+**Transactional outbox.** An application writes the cloud events it publishes to an outbox table, in the transaction of the changes they describe, so that both are committed, or neither. The gateway consumes the table:
+
+```sql
+CREATE TABLE cloudevents_outbox (id bigserial PRIMARY KEY, event jsonb NOT NULL);
+-- optional: wakes the gateway as soon as rows are added, rather than at its next poll
+CREATE FUNCTION cloudevents_outbox_notify() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_notify('cloudevents_outbox', ''); RETURN NULL; END $$;
+CREATE TRIGGER cloudevents_outbox_notify AFTER INSERT ON cloudevents_outbox FOR EACH STATEMENT EXECUTE FUNCTION cloudevents_outbox_notify();
+```
+
+```yaml
+kind: Feed
+metadata:
+  name: orders-outbox
+spec:
+  endpoint:
+    uri: postgres://db.example.com/orders?outbox=cloudevents_outbox&notify=cloudevents_outbox
+    authentication: { basic: { use: orders-db } }
+```
+
+- **Rows:** `event` holds a cloud event in the structured content mode, as `jsonb`, `json` or `text`, and `id` orders the rows. Other columns are ignored.
+- **Order:** rows are consumed in the order of their `id`. Only one replica of the gateway consumes the outbox at a time, the one that holds its advisory lock: the others stand by, and one of them takes over within seconds when it stops.
+- **Once stored:** a row is deleted once its cloud event has been stored, refused or ignored, or marked with `keep={column}`, which sets the column to the current time. A cloud event that cannot be stored for now is consumed again, from the same row, so that nothing is skipped.
+- **Latency:** the outbox is polled every second, or every 5 seconds when `notify` names the channel a trigger notifies, which wakes the gateway as soon as rows are committed.
+- **Duplicates:** a gateway that stops after storing a cloud event, and before deleting its row, consumes it again. Enable [deduplication](#ingestion) to store it only once.
+
+**Change data capture.** The gateway captures the changes of the tables of a publication through logical replication, with PostgreSQL's built-in `pgoutput` plugin, and turns each insert, update or delete into a cloud event:
+
+```sql
+-- requires wal_level = logical
+CREATE PUBLICATION orders FOR TABLE orders, order_lines;
+ALTER TABLE orders REPLICA IDENTITY FULL;   -- optional: deletes and updates then carry the whole previous row, rather than its key
+```
+
+```yaml
+uri: postgres://db.example.com/orders?publication=orders&slot=cloudstreams_orders&typeprefix=com.example.
+```
+
+```json
+{
+  "specversion": "1.0",
+  "id": "0/1A2B3C4D/0",
+  "source": "postgres://db.example.com/orders",
+  "type": "com.example.public.orders.update",
+  "subject": "42",
+  "time": "2026-11-30T10:00:00.0000000+00:00",
+  "pglsn": "0/1A2B3C4D", "pgxid": "1234", "pgtable": "public.orders", "pgoperation": "update",
+  "data": { "operation": "update", "schema": "public", "table": "orders", "key": { "id": 42 }, "before": { "id": 42, "status": "placed" }, "after": { "id": 42, "status": "paid" } }
+}
+```
+
+- **Events:** the type is `{typeprefix}{schema}.{table}.{insert|update|delete}`, the subject the row's primary key, comma-separated if it has several columns, and the time that of the transaction's commit. Booleans, numbers and JSON columns keep their type in `data`; other columns are strings. Unchanged TOAST values, which logical replication does not send, are left out. Truncations are logged and ignored.
+- **Replication slot:** the slot is created if it does not exist, and the publication must. The slot only moves past a transaction once the cloud events of all its changes have been stored: a gateway that stops resumes where it left off, and the ids of the events, derived from the transaction's position, let [deduplication](#ingestion) drop those captured again.
+- **One consumer:** a slot only accepts one connection, so one replica of the gateway captures the changes, and another takes over when it stops.
+- **Monitoring:** the `cloud_streams_gateway_feed_replication_lag_bytes` gauge reports how much WAL the slot retains.
+- **⚠️ Removing a feed:** PostgreSQL retains the WAL a slot has not consumed, forever, which can fill the database's disk. Drop the slot of a feed that is removed for good, with `SELECT pg_drop_replication_slot('cloudstreams_orders')`, and consider setting `max_slot_wal_keep_size`. Cloud Streams never drops slots itself, so that a feed that is merely stopped loses nothing.
+- **Permissions:** the user needs the `REPLICATION` attribute, or the `rds_replication` role on Amazon RDS, and the `SELECT` privilege on the published tables.
 
 ### Admission
 
