@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using CloudStreams.Core.Cesql;
 using FluentValidation;
 using Neuroglia.Data.Infrastructure.EventSourcing;
 using Neuroglia.Data.Expressions;
@@ -184,6 +185,9 @@ public class SubscriptionValidator
                     .When(s => s.Spec.Filter!.Type == CloudEventFilterType.Attributes && s.Spec.Filter.Attributes != null)
                     .WithMessage((_, a) => $"The filter of attribute '{a.Key}' is neither a runtime expression nor a valid regular expression");
                 this.RuleFor(s => s.Spec.Filter!.Expression).NotEmpty().When(s => s.Spec.Filter!.Type == CloudEventFilterType.Expression).OverridePropertyName("spec.filter.expression").WithName("spec.filter.expression");
+                // a CloudEvents SQL expression is parsed when it is admitted, so that a filter that could only fail at runtime is refused
+                this.RuleFor(s => s.Spec.Filter!.Sql).Custom((sql, context) => { if (CesqlExpression.ValidateFilter(sql) is { } error) context.AddFailure("spec.filter.sql", $"'spec.filter.sql' is not a valid CloudEvents SQL filter: {error}"); })
+                    .When(s => s.Spec.Filter!.Type == CloudEventFilterType.Sql);
             });
             this.When(s => s.Spec.Mutation != null, () =>
             {

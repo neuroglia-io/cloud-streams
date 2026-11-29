@@ -21,6 +21,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="Resources\Cesql\*.yaml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\broker\CloudStreams.Broker.Application\CloudStreams.Broker.Application.csproj" />
     <ProjectReference Include="..\..\src\cli\CloudStreams.Kubectl\CloudStreams.Kubectl.csproj" />
     <ProjectReference Include="..\..\src\core\CloudStreams.Core\CloudStreams.Core.csproj" />

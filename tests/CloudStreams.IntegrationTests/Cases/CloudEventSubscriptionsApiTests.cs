@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using CloudStreams.Core;
 using Neuroglia.Eventing.CloudEvents;
 using System.Net;
 using System.Net.Http.Json;
@@ -121,11 +122,38 @@ public sealed class CloudEventSubscriptionsApiTests(CloudStreamsFixture fixture,
     public async Task Unsupported_Subscriptions_Should_Be_Refused_With_The_Reason()
     {
         // act
-        using var response = await fixture.Gateway.PostAsJsonAsync(Path, new { sink = "https://subscriber.example.com", protocol = "HTTP", filters = new[] { new { sql = "source LIKE '%cloudevents%'" } } });
+        using var unsupported = await fixture.Gateway.PostAsJsonAsync(Path, new { sink = "https://subscriber.example.com", protocol = "HTTP", filters = new[] { new { regex = new { type = ".*" } } } });
+        using var invalid = await fixture.Gateway.PostAsJsonAsync(Path, new { sink = "https://subscriber.example.com", protocol = "HTTP", filters = new[] { new { sql = "source LIKE" } } });
 
         // assert
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Contains("'sql' filter dialect", JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("detail").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, unsupported.StatusCode);
+        Assert.Contains("'regex' filter dialect", JsonDocument.Parse(await unsupported.Content.ReadAsStringAsync()).RootElement.GetProperty("detail").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Contains("not a valid CloudEvents SQL filter", JsonDocument.Parse(await invalid.Content.ReadAsStringAsync()).RootElement.GetProperty("detail").GetString());
+    }
+
+    [Fact]
+    public async Task The_Sql_Filter_Dialect_Should_Select_The_Events_It_Delivers()
+    {
+        // arrange
+        var endpoint = fixture.Subscriber.Register(Name());
+        var submitted = new { source = Source(), filters = new[] { new { sql = "type LIKE 'com.github.%' AND subject <> '/cloudevents/spec'" } }, sink = endpoint.Uri.OriginalString, protocol = "HTTP" };
+
+        // act
+        using var created = await fixture.Gateway.PostAsJsonAsync(Path, submitted);
+        var id = JsonNode.Parse(await created.Content.ReadAsStringAsync())!["id"]!.GetValue<string>();
+        var stored = await fixture.Api.Resources.Subscriptions.GetAsync(id);
+        await Task.Delay(2000);
+        await PublishAsync(Source(), "push-sdk", "com.github.push", "/cloudevents/sdk");
+        await PublishAsync(Source(), "push-spec", "com.github.push", "/cloudevents/spec");
+        await PublishAsync(Source(), "gitlab-sdk", "com.gitlab.push", "/cloudevents/sdk");
+
+        // assert - the source and the expression are combined into a CloudEvents SQL filter
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        Assert.Equal(CloudEventFilterType.Sql, stored.Spec.Filter!.Type);
+        Assert.Equal(["push-sdk"], (await endpoint.WaitForAsync(1)).Select(d => d.Id));
+        await Task.Delay(1000);
+        Assert.Single(endpoint.Deliveries);
     }
 
 }

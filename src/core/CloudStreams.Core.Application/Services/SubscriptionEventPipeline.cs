@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using CloudStreams.Core.Cesql;
 using FluentValidation;
 using Neuroglia.Data.Expressions;
 using Neuroglia.Data.Expressions.Services;
@@ -72,6 +73,7 @@ public class SubscriptionEventPipeline(IExpressionEvaluator expressionEvaluator,
         {
             CloudEventFilterType.Attributes => this.FiltersAsync(e, filter.Attributes!, cancellationToken),
             CloudEventFilterType.Expression => this.FiltersAsync(e, filter.Expression!, cancellationToken),
+            CloudEventFilterType.Sql => ValueTask.FromResult(this.Filters(e, filter.Sql!)),
             _ => throw new NotSupportedException($"The specified {nameof(CloudEventFilterType)} '{EnumHelper.Stringify(filter.Type)}' is not supported")
         };
     }
@@ -114,6 +116,27 @@ public class SubscriptionEventPipeline(IExpressionEvaluator expressionEvaluator,
         ArgumentNullException.ThrowIfNull(e);
         if (string.IsNullOrWhiteSpace(expression)) throw new ArgumentNullException(nameof(expression));
         return await this.ExpressionEvaluator.EvaluateConditionAsync(expression, e, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Determines whether or not the specified record matches the specified CloudEvents SQL expression
+    /// </summary>
+    /// <param name="e">The record to filter</param>
+    /// <param name="sql">The CloudEvents SQL expression to evaluate</param>
+    /// <returns>A boolean indicating whether or not the expression evaluates to <c>true</c>, without any error, as the specification requires of filters</returns>
+    public virtual bool Filters(CloudEventRecord e, string sql) => this.EvaluateSql(e, sql).IsMatch;
+
+    /// <summary>
+    /// Evaluates the specified CloudEvents SQL expression against the specified record
+    /// </summary>
+    /// <param name="e">The record to evaluate the expression against</param>
+    /// <param name="sql">The CloudEvents SQL expression to evaluate</param>
+    /// <returns>The value the expression evaluates to, and the errors that occurred, such as a missing attribute</returns>
+    public virtual CesqlResult EvaluateSql(CloudEventRecord e, string sql)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (string.IsNullOrWhiteSpace(sql)) throw new ArgumentNullException(nameof(sql));
+        return CesqlExpression.Parse(sql).Evaluate(e.Metadata.ContextAttributes);
     }
 
     /// <summary>

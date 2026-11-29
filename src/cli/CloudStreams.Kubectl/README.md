@@ -191,6 +191,15 @@ invoicing      delivered       12       13              The subscription is past
 
 Outcomes are inferred from the state of the subscriptions, nothing being recorded per delivery: `delivered` means that the subscription is past the event, which an operator may also have skipped, and a replayed subscription tells the state of its replay. The event is looked for among the 10,000 most recent of the namespace.
 
+### `asyncapi [--gateway <name>] [-o yaml|json]`
+
+Writes the AsyncAPI 3.0 document of the namespace, as YAML by default: the events its gateways admit, with the schemas of their data, and its subscriptions, with their filters. `--gateway` only describes one gateway:
+
+```console
+$ kubectl cloud-streams asyncapi -n tenant-a > asyncapi.yaml
+$ asyncapi generate models typescript asyncapi.yaml -o ./models
+```
+
 ### `version`
 
 Prints the version of the plugin.
@@ -211,6 +220,7 @@ The plugin needs the following permissions in the namespaces it acts on. The cha
 | `dead-letters` | `get` | `subresources.cloud-streams.io` | `subscriptions/deadletters` |
 | `events` | `get` | `subresources.cloud-streams.io` | `cloudevents` |
 | `trace` | `get` | `subresources.cloud-streams.io` | `cloudevents/trace` |
+| `asyncapi` | `get` | `subresources.cloud-streams.io` | `asyncapi` |
 | `suspend`, `resume`, `skip`, `replay`, `redeliver` | `create` | `subresources.cloud-streams.io` | `subscriptions/suspend`, `subscriptions/resume`, `subscriptions/skip`, `subscriptions/replay`, `subscriptions/redeliver` |
 
 For instance, a role allowed to read subscriptions and skip faulted events, but not to replay them:

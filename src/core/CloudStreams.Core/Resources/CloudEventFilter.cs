@@ -42,4 +42,11 @@ public record CloudEventFilter
     [DataMember(Order = 2, Name = "expression"), JsonPropertyName("expression"), YamlMember(Alias = "expression")]
     public virtual string? Expression { get; set; }
 
+    /// <summary>
+    /// Gets/sets the CloudEvents SQL expression (CESQL) to evaluate consumed cloud events against, e.g. <c>type LIKE 'order.%' AND EXISTS subject</c>. Cloud events only pass the
+    /// filter if it evaluates to <c>true</c>, without any error. Required if 'type' has been set to 'sql'
+    /// </summary>
+    [DataMember(Order = 3, Name = "sql"), JsonPropertyName("sql"), YamlMember(Alias = "sql")]
+    public virtual string? Sql { get; set; }
+
 }

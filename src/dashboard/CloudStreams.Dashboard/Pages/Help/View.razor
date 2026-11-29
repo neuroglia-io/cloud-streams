@@ -103,7 +103,7 @@ spec:
 
     @Section(HelpTopicCatalog.Subscriptions, @<text>
         <ul>
-            <li><strong>What:</strong> the whole stream, or a partition, optionally narrowed by a <strong>filter</strong>, on attributes or with an expression.</li>
+            <li><strong>What:</strong> the whole stream, or a partition, optionally narrowed by a <strong>filter</strong>: on attributes, in <a href="https://github.com/cloudevents/spec/blob/main/cesql/spec.md" target="_blank" rel="noopener">CloudEvents SQL</a>, or with a jq expression.</li>
             <li><strong>Where:</strong> a <strong>subscriber</strong>, which is an endpoint, such as <code>https://…</code>, <code>kafka://…</code> or <code>nats://…</code>, or the name of a <a href="@HelpTopicCatalog.Sinks.Href">sink</a>.</li>
             <li><strong>How:</strong> an optional <strong>mutation</strong> that transforms events before they are delivered, a retry policy, a rate limit, and a dead-letter policy for the events that cannot be delivered.</li>
             <li><strong>From where:</strong> <code>stream.offset</code> makes the subscription track an offset, from the start (<code>0</code>) or the end (<code>-1</code>) of what it reads. Without it, only new events are delivered, and those that fail are dropped.</li>

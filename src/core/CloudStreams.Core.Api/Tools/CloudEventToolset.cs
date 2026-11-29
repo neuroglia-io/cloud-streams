@@ -99,6 +99,23 @@ public class CloudEventToolset(ILogger<CloudEventToolset> logger, IMediator medi
     }
 
     /// <summary>
+    /// Describes the gateways and the subscriptions of the specified namespace as an AsyncAPI 3.0 document
+    /// </summary>
+    /// <param name="namespace">The namespace to describe</param>
+    /// <param name="gateway">The name of the only gateway to describe, if any</param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
+    /// <returns>The AsyncAPI document, as JSON</returns>
+    [McpServerTool(Name = "GetAsyncApiDocument"), Description("Describes the cloud events of a namespace as an AsyncAPI 3.0 document: the events its gateways admit, with the JSON schemas of their data, which publishers send, and the subscriptions that deliver them, with their filters, which subscribers receive. Useful to generate typed clients, or to tell what can be published and to whom it is delivered")]
+    public virtual async Task<string> GetAsyncApiDocumentAsync([Description("The namespace to describe. Defaults to 'default'")] string? @namespace = null, [Description("The name of the only gateway to describe, if any")] string? gateway = null, CancellationToken cancellationToken = default)
+    {
+        var resolved = string.IsNullOrWhiteSpace(@namespace) ? Neuroglia.Data.Infrastructure.ResourceOriented.Namespace.DefaultNamespaceName : @namespace;
+        ToolAuthorization.EnsureAccess(httpContextAccessor, resolved, CloudStreamsAccessLevel.Read);
+        var authentication = serviceProvider.GetService<CloudStreamsAuthenticationOptions>();
+        var result = ProcessResult(await Mediator.ExecuteAsync(new CloudStreams.Core.Application.Queries.Gateways.GetAsyncApiDocumentQuery(resolved, gateway, authentication?.Ingestion.Enabled == true), cancellationToken).ConfigureAwait(false));
+        return result.Data!.ToJsonString(new System.Text.Json.JsonSerializerOptions() { WriteIndented = true });
+    }
+
+    /// <summary>
     /// Gets the cloud event partition's metadata
     /// </summary>
     /// <param name="type">The type of the partition to get the metadata of</param>

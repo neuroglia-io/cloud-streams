@@ -12,6 +12,7 @@
 // limitations under the License.
 
 using CloudStreams.Core.Application.Services;
+using CloudStreams.Core.Cesql;
 using FluentValidation;
 using Neuroglia.Data.Expressions.Services;
 using Neuroglia.Data.Infrastructure.EventSourcing;
@@ -74,6 +75,7 @@ public class TestSubscriptionQueryHandler(ICloudEventStore eventStore, IExpressi
         if (request.Events?.Count > SubscriptionTestRequest.MaxLength) return Invalid($"At most {SubscriptionTestRequest.MaxLength} sample cloud events may be tested");
         if (request.Filter?.Type == CloudEventFilterType.Attributes && request.Filter.Attributes == null) return Invalid("An attribute filter must define the attributes to filter on");
         if (request.Filter?.Type == CloudEventFilterType.Expression && string.IsNullOrWhiteSpace(request.Filter.Expression)) return Invalid("An expression filter must define its expression");
+        if (request.Filter?.Type == CloudEventFilterType.Sql && CesqlExpression.ValidateFilter(request.Filter.Sql) is { } sqlError) return Invalid($"The CloudEvents SQL filter is not valid: {sqlError}");
         if (request.Mutation?.Type == CloudEventMutationType.Expression && request.Mutation.Expression == null) return Invalid("An expression mutation must define its expression");
         var webhook = request.Mutation?.Type == CloudEventMutationType.Webhook;
         var subscription = new Subscription()
@@ -97,7 +99,14 @@ public class TestSubscriptionQueryHandler(ICloudEventStore eventStore, IExpressi
             var item = new SubscriptionTestResultItem() { Offset = recorded ? record.Sequence : null, Event = record.ToCloudEvent() };
             try
             {
-                item.Matched = await pipeline.FiltersAsync(subscription, record, timeout.Token).ConfigureAwait(false);
+                if (subscription.Spec.Filter?.Type == CloudEventFilterType.Sql)
+                {
+                    // the errors of a CloudEvents SQL filter, such as a missing attribute, explain why a cloud event does not match it
+                    var evaluation = pipeline.EvaluateSql(record, subscription.Spec.Filter.Sql!);
+                    item.Matched = evaluation.IsMatch;
+                    if (evaluation.Errors.Count > 0) item.Error = string.Join("; ", evaluation.Errors.Select(e => e.Message).Distinct());
+                }
+                else item.Matched = await pipeline.FiltersAsync(subscription, record, timeout.Token).ConfigureAwait(false);
                 if (item.Matched && subscription.Spec.Mutation != null) item.Mutated = await pipeline.MutateAsync(subscription, item.Event, timeout.Token).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

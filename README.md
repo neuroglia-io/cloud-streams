@@ -34,7 +34,7 @@ As event-driven architectures have become more popular, so too have the challeng
 ### Features
 
 - **Streaming**: Cloud Streams allows users to stream cloud events in real-time, ensuring that all relevant data is captured and processed as soon as it becomes available. This feature is especially useful for applications that require real-time data processing, such as financial trading or IoT applications.
-- **Filtering**: Cloud Streams provides powerful filtering capabilities, allowing users to filter cloud events based on declarative rules. This ensures that only relevant data is captured and processed, reducing processing time and improving overall system performance.
+- **Filtering**: Cloud Streams provides powerful filtering capabilities, allowing users to filter cloud events based on declarative rules, in CloudEvents SQL, on attributes or with jq expressions. This ensures that only relevant data is captured and processed, reducing processing time and improving overall system performance.
 - **Persistence**: Cloud Streams ensures that all consumed cloud events are persisted, guaranteeing that data is not lost and will eventually be delivered to the appropriate consumers. This feature is especially useful for mission-critical applications where data loss is not acceptable.
 - **Routing**: Cloud Streams provides flexible routing capabilities, allowing users to route cloud events based on declarative rules. This ensures that data is sent to the correct consumers, reducing data processing errors and improving system efficiency.
 - **Transports**: Cloud Streams delivers cloud events over HTTP, to Kafka topics, NATS subjects, AMQP exchanges and other Cloud Streams instances, and consumes them over HTTP and from Kafka topics, NATS subjects and AMQP queues.
@@ -346,7 +346,7 @@ kubectl cloud-streams trace order-42 -n orders             # where's my event: w
 
 It calls the subresources of the aggregated API `subresources.cloud-streams.io/v1`, which the API serves to the Kubernetes API server, with `api.aggregation.enabled`, true by default in Kubernetes mode:
 - **Authentication:** the API server authenticates the user, with any credentials of their kubeconfig, and proxies the request over TLS with its front-proxy client certificate. The API trusts the user that certificate vouches for, and no one else: it reads the CA and the allowed names from the `kube-system/extension-apiserver-authentication` ConfigMap.
-- **Authorization:** the API asks the API server, with a SubjectAccessReview, whether the user may `get` what reads, i.e. `subscriptions/health`, `subscriptions/deadletters`, `cloudevents` and `cloudevents/trace`, and `create` what acts, i.e. `subscriptions/suspend`, `resume`, `skip`, `replay` and `redeliver`. The reader ClusterRole grants the former, and the operator and admin ClusterRoles both. `kubectl auth can-i` can't name a subresource of a group that serves no parent resource: use `--as` instead, e.g. `kubectl get --raw <path> --as=<user>`. Failures are Kubernetes `Status` objects, as for any resource.
+- **Authorization:** the API asks the API server, with a SubjectAccessReview, whether the user may `get` what reads, i.e. `subscriptions/health`, `subscriptions/deadletters`, `cloudevents`, `cloudevents/trace` and `asyncapi`, and `create` what acts, i.e. `subscriptions/suspend`, `resume`, `skip`, `replay` and `redeliver`. The reader ClusterRole grants the former, and the operator and admin ClusterRoles both. `kubectl auth can-i` can't name a subresource of a group that serves no parent resource: use `--as` instead, e.g. `kubectl get --raw <path> --as=<user>`. Failures are Kubernetes `Status` objects, as for any resource.
 - **Paths:** `/apis/subresources.cloud-streams.io/v1/namespaces/{namespace}/subscriptions/{name}/{subresource}`, and `.../namespaces/{namespace}/cloudevents`, e.g. `kubectl get --raw /apis/subresources.cloud-streams.io/v1/namespaces/orders/subscriptions/billing/health`, or `echo '{}' | kubectl create --raw .../billing/suspend -f -`.
 - **Certificates:** the API serves the aggregated API on port 8443, `api.aggregation.port`, with a certificate the operator issues with the CA of its webhook, and sets the CA bundle of the APIService. With `operator.webhook.certManager.enabled`, cert-manager issues it, and its CA injector sets the bundle. The API reloads a renewed certificate without restarting.
 - **One per cluster:** the `v1.subresources.cloud-streams.io` APIService is cluster-wide: a single release may enable it.
@@ -442,6 +442,31 @@ POST /api/resources/v1/namespaces/{namespace}/subscriptions/{name}/replay?from=2
 - **What the time resolves to:** the first event recorded at or after it, in the stream or partition the subscription consumes. If there's none, it resolves to the next event to be published.
 - **Which time is used:** the time at which the gateway recorded the event, which never decreases along the stream, rather than the event's `time` attribute, which its publisher sets.
 - **Reading the stream:** reads accept `time` instead of `offset` too. Reading forwards starts at the first event recorded at or after it, and reading backwards at the last one recorded before it. Records carry their `timestamp`.
+
+#### Filters
+
+A subscription delivers every event of its stream or partition, unless its `spec.filter` narrows them down. Filters come in three types:
+
+```yaml
+spec:
+  filter:
+    type: sql                 # CloudEvents SQL, as Knative triggers and the CloudEvents Subscriptions API use
+    sql: type LIKE 'order.%' AND (NOT EXISTS region OR region IN ('eu', 'uk'))
+  # filter:
+  #   type: attributes        # regular expressions, or runtime expressions, that the attributes must all match
+  #   attributes: { type: '^order\.', subject: '${ . != null }' }
+  # filter:
+  #   type: expression        # a jq condition on the whole record, data included
+  #   expression: '${ .data.total > 100 }'
+```
+
+**CloudEvents SQL** implements version 1.0 of the [CloudEvents SQL Expression Language](https://github.com/cloudevents/spec/blob/main/cesql/spec.md), and passes its conformance tests:
+- **Language:** context attributes and extensions by name, `AND`, `OR`, `XOR` and `NOT`, comparisons, `LIKE` with `%`, `_` and `\` escapes, `IN`, `EXISTS`, integer arithmetic, and the functions `LENGTH`, `CONCAT`, `CONCAT_WS`, `LOWER`, `UPPER`, `TRIM`, `LEFT`, `RIGHT`, `SUBSTRING`, `ABS`, `INT`, `BOOL` and `STRING`. Keywords and function names are case-insensitive. Values are cast implicitly as the specification says, e.g. `sequence = 10` compares a string extension as an integer.
+- **Errors:** an event only passes the filter if the expression evaluates to `true` without any error. Addressing an attribute the event doesn't have is an error, so check optional attributes with `EXISTS` first: `subject = 'a'` fails for an event without a subject, while `NOT EXISTS subject OR subject = 'a'` passes it. The playground shows each event's errors.
+- **Precedence:** `AND`, `OR` and `XOR` share the same precedence, and group to the right, as in the specification's grammar and the Go and Java SDKs: `a OR b AND c` reads `a OR (b AND c)`. Use parentheses when mixing them.
+- **Admission:** expressions are parsed when the subscription is admitted. One that doesn't parse, calls a function that doesn't exist, or can't evaluate to a boolean is refused, with the position of the error.
+- **Performance:** expressions are parsed once, and `LIKE` patterns are matched without backtracking, in linear time.
+- **Data:** like the specification, CloudEvents SQL filters don't read the event's data. Use a jq expression to filter on it.
 
 #### Signed deliveries
 
@@ -1102,11 +1127,37 @@ spec:
 
 Events whose data is invalid are refused with `400 Bad Request`, which names the version they were checked against. Gateways read schemas again at most every 10 seconds, so new versions apply shortly after they're registered.
 
+### AsyncAPI
+
+The gateways and the subscriptions of a namespace are described by an [AsyncAPI 3.0](https://www.asyncapi.com/docs/reference/specification/v3.0.0) document, which tells what can be published, with the schemas of the data, and to whom it is delivered:
+
+```
+GET /api/resources/v1/namespaces/{namespace}/asyncapi              # JSON, or YAML with 'Accept: application/yaml' or '?format=yaml'
+GET /api/resources/v1/namespaces/{namespace}/asyncapi?gateway=orders
+```
+
+It requires the reader role in the namespace. The dashboard downloads it from the *Gateways* page, `kubectl cloud-streams asyncapi` writes it, and the `GetAsyncApiDocument` MCP tool returns it.
+
+**What it describes,** from the point of view of the applications that use Cloud Streams:
+- **Servers:** one per gateway, at its public address, which is its ingress host, or the first hostname of its HTTP route. A gateway whose address is unknown, e.g. one Cloud Streams doesn't deploy, gets the placeholder host `gateway.example.com`. Its security schemes are those of its publishers: an API key in a header, a bearer token, or a Standard Webhooks signature, and a bearer token when the cluster's ingestion authentication is enabled.
+- **Messages:** one per entry of the gateway's `spec.events`. Their payload is the cloud event, in the structured content mode, whose `source` and `type` are constants when the patterns match a single value, and regular expressions otherwise. Its `data` is described by the JSON schema the entry binds, the pinned version or the latest one. A schema that isn't registered is said to be missing.
+- **`send` operations:** one per message, which publishers send to the gateway's `/api/events/pub`.
+- **`receive` operations:** one per subscription, on a channel at its subscriber's address, or `sink:{name}`. They list every message of the namespace, which the subscription's partition and filter narrow down: these are described as they are by the `x-cloud-streams-partition` and `x-cloud-streams-filter` extensions, and the delivery mode, and whether deliveries are signed, by `x-cloud-streams-delivery`.
+
+**Typed clients** can be generated from it with the [AsyncAPI CLI](https://www.asyncapi.com/tools/cli), e.g. models of the events' data:
+
+```console
+$ kubectl cloud-streams asyncapi -n tenant-a > asyncapi.yaml
+$ asyncapi generate models typescript asyncapi.yaml -o ./models
+$ asyncapi generate models csharp asyncapi.yaml -o ./Models --namespace Orders.Events
+```
+
 ### Resource validation
 
 Subscriptions, brokers and gateways are validated when they are created, replaced or patched, and rejected with `400 Bad Request` if their spec could only fail at runtime. The response names each invalid field, e.g. *"'spec.subscriber.rateLimit' must be greater than '0'"*. The checks cover:
 
 - **Regular expressions** that don't compile: attribute filters (unless they are runtime expressions), authorization rules, and gateway event patterns.
+- **CloudEvents SQL filters** that don't parse, call a function that doesn't exist, or can't evaluate to a boolean.
 - **URIs:** webhook, acknowledgement callback and service URIs must be absolute HTTP(S) URIs. The endpoints of subscribers, dead-letter services, sinks and feeds may also be the address of another transport, without credentials in it, and their authentication must suit their transport (see [Transports](#transports)).
 - **Retry policies:** a backoff is required, an exponential backoff needs a positive exponent, `maxAttempts` must be positive or `-1`, and `statusCodes` must be HTTP status codes.
 - **Required fields:** a filter's expression, a mutation's expression or webhook, a partition's id, an attribute sequencing strategy's attribute name, a payload rule's maximum size, and the bounds of time-based rules (with `from` not after `to`).
@@ -1295,17 +1346,20 @@ Reading requires the reader role, and writing the admin role. Errors are problem
 - **Sink:** the `sink` is the subscriber.
 - **Filters:** `source`, `types` and `filters` are compiled into the subscription's filter:
   - `exact`, `prefix` and `suffix` expressions on different attributes become attribute filters;
-  - anything that uses `all`, `any` or `not` otherwise becomes a runtime expression;
-  - matches are case-sensitive, and an event that doesn't define an attribute doesn't match it.
+  - anything that uses `all`, `any`, `not` or `sql` otherwise becomes a CloudEvents SQL filter, e.g. `(type = 'com.github.push') AND (NOT ((EXISTS subject AND subject LIKE '%/spec')))`;
+  - matches are case-sensitive, and an event that doesn't define an attribute doesn't match it: matches on optional attributes are guarded by `EXISTS`, so that `not` keeps that meaning;
+  - a filter that CloudEvents SQL can't address, on an attribute whose name isn't made of lower-case letters and digits, or with a value that contains a backslash, becomes a runtime expression, as before. It can't be combined with the `sql` dialect.
 - **Offset:** the subscription tracks an offset, starting at the end of the stream, which `config.offset` can override.
-- **Round trips:** the subscription as submitted is kept in the `cloudevents.io/subscription` annotation, and returned as is. Subscriptions created otherwise are described as well as they can be: a partition by source or type becomes `source` or `types`, and attribute filters that are anchored literals become `exact`, `prefix` or `suffix` filters. Other filters are left out.
+- **Round trips:** the subscription as submitted is kept in the `cloudevents.io/subscription` annotation, and returned as is. Subscriptions created otherwise are described as well as they can be: a partition by source or type becomes `source` or `types`, attribute filters that are anchored literals become `exact`, `prefix` or `suffix` filters, and CloudEvents SQL filters become `sql` filters. Other filters are left out.
 
 **Refused with `400 Bad Request`:**
 - any `protocol` other than `HTTP`;
 - `sinkcredential`;
 - the `headers` protocol setting, and any `method` other than `POST`;
 - configuration keys other than `offset`;
-- the optional `sql` filter dialect.
+- a `sql` filter that isn't a valid CloudEvents SQL filter.
+
+**Behavior change:** filters that use `all`, `any` or `not` used to become runtime expressions. Subscriptions stored by previous versions keep theirs, which still work as before; they become CloudEvents SQL filters when they're next submitted through the API.
 
 ## Contributing
 
