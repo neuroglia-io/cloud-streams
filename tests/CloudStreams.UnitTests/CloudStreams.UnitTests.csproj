@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\broker\CloudStreams.Broker.Application\CloudStreams.Broker.Application.csproj" />
+    <ProjectReference Include="..\..\src\cli\CloudStreams.Kubectl\CloudStreams.Kubectl.csproj" />
     <ProjectReference Include="..\..\src\core\CloudStreams.Core\CloudStreams.Core.csproj" />
     <ProjectReference Include="..\..\src\core\CloudStreams.Core.Api\CloudStreams.Core.Api.csproj" />
     <ProjectReference Include="..\..\src\gateway\CloudStreams.Gateway.Api\CloudStreams.Gateway.Api.csproj" />
