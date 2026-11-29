@@ -38,6 +38,7 @@ As event-driven architectures have become more popular, so too have the challeng
 - **Persistence**: Cloud Streams ensures that all consumed cloud events are persisted, guaranteeing that data is not lost and will eventually be delivered to the appropriate consumers. This feature is especially useful for mission-critical applications where data loss is not acceptable.
 - **Routing**: Cloud Streams provides flexible routing capabilities, allowing users to route cloud events based on declarative rules. This ensures that data is sent to the correct consumers, reducing data processing errors and improving system efficiency.
 - **Transports**: Cloud Streams delivers cloud events over HTTP, to Kafka topics, NATS subjects, AMQP exchanges and other Cloud Streams instances, and consumes them over HTTP and from Kafka topics, NATS subjects and AMQP queues.
+- **Signed deliveries**: Cloud Streams signs the deliveries of the endpoints that ask for it following the Standard Webhooks specification, so that subscribers can verify them with off-the-shelf libraries, and its gateways verify the signatures of their publishers the same way.
 - **Mutations**: Cloud Streams offers the capability to modify incoming events prior to sending them to subscribers, which allows for backward compatibility and the ability to remove or transform sensitive data.
 - **Fault Tolerance**: Cloud Streams provides fault tolerance by implementing atomic, configurable retry policies that enable brokers to resend missed events to a consumer that was previously unavailable or that responded with a non-success status code. This ensures that all missed events are eventually received by the consumer in the order they were originally posted. The retry policy enables potential errors to be fixed at the consumer level, without the risk of losing data.
 - **Playback**: Cloud Streams provides playback capabilities, allowing users to play back previously captured cloud events. This can be useful for debugging, testing, or catastrophic recovery purposes. With this feature, users can recover from system failures or data corruption by replaying previously captured events.
@@ -442,6 +443,43 @@ POST /api/resources/v1/namespaces/{namespace}/subscriptions/{name}/replay?from=2
 - **Which time is used:** the time at which the gateway recorded the event, which never decreases along the stream, rather than the event's `time` attribute, which its publisher sets.
 - **Reading the stream:** reads accept `time` instead of `offset` too. Reading forwards starts at the first event recorded at or after it, and reading backwards at the last one recorded before it. Records carry their `timestamp`.
 
+#### Signed deliveries
+
+An HTTP endpoint can have its deliveries signed, following the [Standard Webhooks](https://www.standardwebhooks.com/) specification, so that the subscriber can tell they come from Cloud Streams and haven't been tampered with. The same applies to the endpoints of dead-letter policies and of sinks:
+
+```yaml
+spec:
+  subscriber:
+    endpoint:
+      uri: https://orders.example.com/events
+      signing:
+        use: orders-webhook   # the secret that holds the 'secret' key, and the 'previous' one while rotating it
+```
+
+Every delivery then carries three headers, computed over the exact bytes sent:
+
+| Header | Value |
+|---|---|
+| `webhook-id` | `{namespace}/{subscription}/{offset}`, or `…/{first}-{last}` for a batch |
+| `webhook-timestamp` | When the attempt was made, in seconds since the Unix epoch |
+| `webhook-signature` | `v1,` followed by the base64 HMAC-SHA256 of `{id}.{timestamp}.{body}` |
+
+- **Secrets:** a secret is the base64 encoding of 24 to 64 random bytes, optionally prefixed with `whsec_`, e.g. `whsec_$(openssl rand -base64 32)`. It is read from the subscription's namespace, like the secrets of authentication policies. `secret` can also be written in the policy itself, which is not recommended, since anyone allowed to read the resource can see it.
+- **Rotation:** while `previous` is set, deliveries carry two signatures, separated by a space. Set the new secret in `secret` and the old one in `previous`, update the subscriber, then remove `previous`.
+- **Verifying:** the Standard Webhooks libraries, available for most languages, verify deliveries as they are. They also refuse deliveries whose timestamp is more than 5 minutes off, which bounds how long a captured delivery can be replayed, e.g. in JavaScript:
+
+  ```js
+  import { Webhook } from "standardwebhooks";
+  const webhook = new Webhook(process.env.SIGNING_SECRET);      // the secret, prefixed with whsec_ or not
+  const event = webhook.verify(rawBody, request.headers);       // throws if the signature does not match
+  ```
+
+- **Duplicates:** `webhook-id` is sent with every delivery, signed or not. Retries share it, and so does the redelivery of a dead letter, since the subscriber never accepted it: a subscriber that records the ids it has handled can drop duplicates. The deliveries of a replayed subscription share their original ids too. An event redelivered on purpose, with `POST …/subscriptions/{name}/redeliver`, has an id of its own, and a dead-letter service receives `{id}/dead-letter`.
+- **Failures:** a secret that can't be read, or isn't valid, fails the delivery, which is retried like any other. Nothing is ever sent unsigned to an endpoint that signs.
+- **Other transports:** only HTTP deliveries can be signed. Kafka, NATS and AMQP authenticate their clients themselves.
+
+Gateways can verify the signatures of their own publishers the same way (see [Namespaces](#namespaces)).
+
 #### Batches and parallel delivery
 
 By default, a subscription delivers one event at a time, in the order of its stream, which caps its throughput at one round trip per event. Two opt-in modes raise it. They can't be combined.
@@ -456,17 +494,21 @@ spec:
     # ordering:               # or delivers events in parallel, in order per key
     #   key: subject          # the context attribute events are ordered by. Events that don't define it share a key
     #   maxConcurrency: 8     # how many keys are delivered concurrently
+    #   maxInFlight: 1000     # how many events may be read and not handled yet
 ```
 
 **How delivery works in these modes:**
-- **Reading:** the broker reads what it delivers from the store, a page at a time.
-- **Batches:** a page is one batch. The batch carries the offset of its first event in the `cloudstreams-offset` header, and the subscription's rate limit applies per request.
-- **Ordering by key:** within a page, events that share a key are delivered one at a time, in order, while different keys are delivered concurrently.
+- **Reading:** the broker reads what it delivers from the store, rather than delivering live events as they come.
+- **Batches:** a page of the store is one batch. The batch carries the offset of its first event in the `cloudstreams-offset` header, and the subscription's rate limit applies per request.
+- **Ordering by key:** each key has its own lane, which delivers its events one at a time, in order, while up to `maxConcurrency` keys are delivered concurrently. The broker reads ahead, and schedules each event on the lane of its key, up to `maxInFlight` events that haven't been handled yet. A key that is slow, or whose delivery is being retried, therefore only holds back its own events: the others keep being delivered, until the oldest unhandled event is `maxInFlight` events behind.
 
 **Offsets and failures:**
-- **Committing:** a page's offset is only committed once every event of the page has been delivered, dead-lettered or filtered out. The committed offset never moves past an event that hasn't been delivered.
-- **After a crash or a fault:** the page is redelivered from its start. Delivery remains at-least-once, but events of other keys may be delivered twice.
+- **Committing:** a batch's offset is only committed once every event of the batch has been delivered, dead-lettered or filtered out. In parallel, the committed offset is that of the oldest event that hasn't been handled yet, written once a page of events has been, once nothing is in flight anymore, or at least every second. Either way, the committed offset never moves past an event that hasn't been delivered.
+- **After a crash or a fault:** delivery resumes from the committed offset. Delivery remains at-least-once, but events delivered after it, of other keys, are delivered again.
 - **Failed batches:** a batch that fails for good is delivered again one event at a time, each with the retry and dead-letter policies. The event at fault is then dead-lettered, or faults the subscription, on its own.
+- **Monitoring parallel delivery:** the `cloud_streams_broker_ordering_active_keys`, `cloud_streams_broker_ordering_in_flight` and `cloud_streams_broker_ordering_oldest_age` gauges report, per subscription, how many keys have events to deliver, how many events have been read and not handled yet, and for how long, in seconds, the oldest of them has been. An age that keeps growing means that a key is stuck, and holds back the committed offset.
+
+**Behavior change:** parallel delivery used to deliver a page at a time, so that a key being retried held back every other key until the next page. It no longer does.
 
 **Deferred acknowledgement isn't available in these modes:** `202 Accepted` is a success like any other.
 
@@ -619,7 +661,7 @@ A user granted access to some namespaces only sees those: lists, watches, health
 
 - its token lists the gateway's namespace in the claim named by `Authentication:Ingestion:NamespaceClaimType`, as an array or a space-separated string. Without that setting, tokens may publish to any namespace. With it, a token without the claim may publish to none;
 - or its API key is listed under `Authentication:Ingestion:Publishers` with the gateway's namespace among its `Namespaces`, or with no `Namespaces`. Keys listed under `ApiKeys` may publish to any namespace;
-- or it is one of the gateway's own publishers, which `spec.ingestion.publishers` declares. Each is identified either by an API key, read from the secrets of the gateway's namespace, or by the `subject` and `claims` of its token, and may be bound to `sources`:
+- or it is one of the gateway's own publishers, which `spec.ingestion.publishers` declares. Each is identified by exactly one of an API key, read from the secrets of the gateway's namespace, a [Standard Webhooks](https://www.standardwebhooks.com/) signature, made with a secret of the gateway's namespace, or the `subject` and `claims` of its token, and may be bound to `sources`:
 
 ```yaml
 spec:
@@ -631,7 +673,11 @@ spec:
       - name: billing
         subject: billing-service
         claims: { azp: billing }
+      - name: payments
+        signature: { use: payments-webhook }                  # its 'secret' key, and its 'previous' one while rotating it
 ```
+
+A signed request carries the `webhook-id`, `webhook-timestamp` and `webhook-signature` headers, as the deliveries of a subscription whose endpoint signs them do (see [Signed deliveries](#signed-deliveries)): a gateway can therefore verify the deliveries of a subscription of another Cloud Streams instance. The signature is computed over the request's body, which the gateway only reads before admitting the publisher if the request is signed. A request whose timestamp is more than 5 minutes off is refused.
 
 A refused publisher gets `401 Unauthorized` or `403 Forbidden`, with problem type `https://cloud-streams.io/problems/unauthorized-publisher` or `.../forbidden-publisher`. Publishing from the dashboard or the MCP tools requires the operator role in the gateway's namespace.
 
