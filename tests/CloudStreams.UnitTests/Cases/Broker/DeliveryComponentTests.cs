@@ -240,6 +240,60 @@ public class DeliveryComponentTests
     }
 
     [Fact]
+    public async Task The_Status_Reporter_Should_Record_The_Events_Of_The_Changes_It_Patches()
+    {
+        // arrange
+        var subscription = new Subscription() { Metadata = new() { Name = "orders" }, Spec = new() { Subscriber = new() { Endpoint = new Uri("http://localhost") } }, Status = new() { Phase = SubscriptionStatusPhase.Active } };
+        var repository = Substitute.For<IResourceRepository>();
+        repository.PatchSubResourceAsync(Arg.Any<Patch>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IResource>(subscription));
+        var events = new RecordingResourceEventRecorder();
+        var reporter = new SubscriptionStatusReporter(repository, NullLogger.Instance, subscription, events);
+
+        // act - the second change makes no difference, and isn't patched
+        await reporter.PatchAsync(s => s.Status!.Phase = SubscriptionStatusPhase.Suspended);
+        await reporter.PatchAsync(s => s.Status!.Phase = SubscriptionStatusPhase.Active);
+
+        // assert
+        var suspended = Assert.Single(events.All);
+        Assert.Equal(("orders", ResourceEventType.Normal, "Suspended", "Suspend"), (suspended.Resource, suspended.Type, suspended.Reason, suspended.Action));
+    }
+
+    public static TheoryData<string, Action<Subscription>, Action<Subscription>, string[]> StatusTransitions => new()
+    {
+        { "suspended", s => { }, s => s.Status!.Phase = SubscriptionStatusPhase.Suspended, ["Suspended"] },
+        { "resumed", s => s.Status!.Phase = SubscriptionStatusPhase.Suspended, s => s.Status!.Phase = SubscriptionStatusPhase.Active, ["Resumed"] },
+        { "faulted", s => { }, s => s.Status!.Stream = new() { Fault = new(ProblemTypes.NotFound, "Failed", 500, "Failed to deliver the cloud event at offset '41'") }, ["Faulted"] },
+        { "fault cleared", s => s.Status!.Stream = new() { Fault = new(ProblemTypes.NotFound, "Failed", 500) }, s => s.Status!.Stream!.Fault = null, ["Resumed"] },
+        { "resumed and fault cleared", s => { s.Status!.Phase = SubscriptionStatusPhase.Suspended; s.Status.Stream = new() { Fault = new(ProblemTypes.NotFound, "Failed", 500) }; }, s => { s.Status!.Phase = SubscriptionStatusPhase.Active; s.Status.Stream!.Fault = null; }, ["Resumed"] },
+        { "resumed but faulted", s => { s.Status!.Phase = SubscriptionStatusPhase.Suspended; s.Status.Stream = new() { Fault = new(ProblemTypes.NotFound, "Failed", 500) }; }, s => s.Status!.Phase = SubscriptionStatusPhase.Active, [] },
+        { "unreachable", s => s.Status!.Subscriber = new() { State = SubscriberState.Reachable }, s => { s.Status!.Subscriber!.State = SubscriberState.Unreachable; s.Status.Subscriber.Reason = "503"; }, ["SubscriberUnreachable"] },
+        { "still unreachable", s => s.Status!.Subscriber = new() { State = SubscriberState.Unreachable, Reason = "503" }, s => s.Status!.Subscriber!.Reason = "504", [] },
+        { "reachable again", s => s.Status!.Subscriber = new() { State = SubscriberState.Unreachable }, s => s.Status!.Subscriber!.State = SubscriberState.Reachable, ["SubscriberReachable"] },
+        { "reachable first", s => s.Status!.Subscriber = new() { State = SubscriberState.Unknown }, s => s.Status!.Subscriber!.State = SubscriberState.Reachable, [] },
+        { "offset committed", s => s.Status!.Stream = new(), s => s.Status!.Stream!.AckedOffset = 42, [] }
+    };
+
+    [Theory]
+    [MemberData(nameof(StatusTransitions))]
+    public void The_Events_Of_A_Status_Change_Should_Describe_Its_Transitions(string transition, Action<Subscription> setUp, Action<Subscription> change, string[] reasons)
+    {
+        // arrange
+        var before = new Subscription() { Metadata = new() { Name = "orders" }, Spec = new() { Subscriber = new() { Endpoint = new Uri("http://localhost") } }, Status = new() { Phase = SubscriptionStatusPhase.Active } };
+        setUp(before);
+        var after = before.Clone()!;
+        change(after);
+
+        // act
+        var events = SubscriptionStatusReporter.GetEvents(before, after);
+
+        // assert
+        Assert.True(reasons.SequenceEqual(events.Select(e => e.Reason)), $"{transition}: expected [{string.Join(", ", reasons)}], got [{string.Join(", ", events.Select(e => e.Reason))}]");
+        Assert.All(events, e => Assert.Equal(e.Reason is "Faulted" or "SubscriberUnreachable" ? ResourceEventType.Warning : ResourceEventType.Normal, e.Type));
+        if (transition == "unreachable") Assert.Equal("503", events[0].Note);
+    }
+
+    [Fact]
     public async Task The_Pipeline_Should_Match_Attribute_Filters_As_Regular_Expressions()
     {
         // arrange

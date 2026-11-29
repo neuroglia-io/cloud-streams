@@ -21,6 +21,7 @@ TAG=${TAG:-e2e}
 RELEASE=${RELEASE:-cs}
 NAMESPACE=${NAMESPACE:-cloud-streams}
 PORT=${PORT:-18090}
+MANAGEMENT_PORT=${MANAGEMENT_PORT:-18091}
 CLEANUP=${CLEANUP:-false}
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -57,10 +58,14 @@ dump() {
 }
 trap 'status=$?; stop_port_forward; [ $status -eq 0 ] || dump; cleanup; exit $status' EXIT
 
-# forwards $PORT to the specified service of the release's namespace, until the next call or the end of the test
+# forwards $PORT to port 80 of the specified service of the release's namespace, and $MANAGEMENT_PORT to the specified port of its management endpoint, if
+# any, until the next call or the end of the test. The management API is reached at $api_port: the management port if one is forwarded, else $PORT
 port_forward() {
   stop_port_forward
-  k port-forward -n "$NAMESPACE" "service/$1" "$PORT:80" > /dev/null 2>&1 &
+  local ports=("$PORT:80")
+  api_port=$PORT
+  if [ -n "${2:-}" ]; then ports+=("$MANAGEMENT_PORT:$2"); api_port=$MANAGEMENT_PORT; fi
+  k port-forward -n "$NAMESPACE" "service/$1" "${ports[@]}" > /dev/null 2>&1 &
   pf_pid=$!
   timeout 90 bash -c "until curl -sf http://localhost:$PORT/healthz > /dev/null; do sleep 2; done" || fail "the service '$1' isn't healthy"
 }
@@ -93,13 +98,15 @@ wait_for_deliveries() { eventually 180 all_delivered "$1" "$2" || fail "the subs
 offset_is() { local expected=$1; shift; [ "$("$@" 2> /dev/null)" = "$expected" ]; }
 wait_for_offset() { local expected=$1; shift; eventually 120 offset_is "$expected" "$@" || fail "the subscription's acknowledged offset isn't $expected, but '$("$@" 2> /dev/null || true)'"; }
 kubernetes_offset() { k get subscription orders -n "$NAMESPACE" -o jsonpath='{.status.stream.ackedOffset}'; }
-api_offset() { curl -sf "http://localhost:$PORT/api/resources/v1/namespaces/default/subscriptions/orders" | jq -r '.status.stream.ackedOffset // empty'; }
+api_offset() { curl -sf "http://localhost:$api_port/api/resources/v1/namespaces/default/subscriptions/orders" | jq -r '.status.stream.ackedOffset // empty'; }
 
 kubernetes_settings=(--set resources.store=kubernetes --set operator.replicaCount=1 --set api.replicaCount=1 --set operator.workloads.gateway.replicaCount=1 --set operator.workloads.broker.replicaCount=1)
 redis_settings=(--set gateway.replicaCount=1 --set broker.replicaCount=1)
 # releases before 0.90.0 named the KurrentDB settings 'eventstore': the previous chart's values tell which name it takes
 if helm show values oci://ghcr.io/neuroglia-io/charts/cloud-streams --version "$PREVIOUS" 2> /dev/null | grep -q '^kurrentdb:'; then previous_store=kurrentdb; else previous_store=eventstore; fi
 previous_connections=(--set "$previous_store.connectionString=kurrentdb://kurrentdb.$NAMESPACE.svc:2113?tls=false" --set redis.connectionString="redis.$NAMESPACE.svc:6379")
+# releases since 0.92.0 serve the management API of the gateways the chart deploys on a port of their own, 'gateway.endpoints.management.port' (see #290)
+if helm show values oci://ghcr.io/neuroglia-io/charts/cloud-streams --version "$PREVIOUS" 2> /dev/null | grep -q '^  endpoints:'; then previous_management_port=8081; else previous_management_port=""; fi
 connections=(--set kurrentdb.connectionString="kurrentdb://kurrentdb.$NAMESPACE.svc:2113?tls=false" --set redis.connectionString="redis.$NAMESPACE.svc:6379")
 
 step "Installing KurrentDB and Redis"
@@ -146,8 +153,8 @@ else
   h install "$RELEASE" oci://ghcr.io/neuroglia-io/charts/cloud-streams --version "$PREVIOUS" -n "$NAMESPACE" --wait --timeout 10m "${redis_settings[@]}" "${previous_connections[@]}"
 
   step "Subscribing and publishing with $PREVIOUS"
-  port_forward "$gateway"
-  curl -sf -X POST "http://localhost:$PORT/api/resources/v1/namespaces/default/subscriptions" -H 'Content-Type: application/json' \
+  port_forward "$gateway" "$previous_management_port"
+  curl -sf -X POST "http://localhost:$api_port/api/resources/v1/namespaces/default/subscriptions" -H 'Content-Type: application/json' \
     -d "{\"metadata\":{\"name\":\"orders\"},\"spec\":{\"subscriber\":{\"endpoint\":\"http://echo.$NAMESPACE.svc/events\"},\"stream\":{\"offset\":0}}}" > /dev/null \
     || fail "the subscription wasn't created"
   publish 1 3

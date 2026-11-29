@@ -35,6 +35,82 @@ public class WorkloadStatusHelperTests
 
     static string? Status(List<ResourceCondition> conditions, string type) => conditions.Single(c => c.Type == type).Status;
 
+    static ManagedResource Resource(ulong generation, IReadOnlyList<ResourceCondition> conditions) => Resource([.. conditions]) with { Generation = generation };
+
+    static List<string> Reasons(List<(string Type, string Reason, string Action, string Note)> events) => [.. events.Select(e => e.Reason)];
+
+    [Fact]
+    public void The_Events_Of_A_Workload_Should_Describe_Its_Rollout()
+    {
+        // arrange - a new workload rolls out, then becomes ready
+        var rollingOut = WorkloadStatusHelper.GetConditions(Resource(), Deployment(2, 0, 0), null, Now);
+        var ready = WorkloadStatusHelper.GetConditions(Resource([.. rollingOut]), Deployment(2, 2, 2), null, Now);
+
+        // act
+        var started = WorkloadStatusHelper.GetEvents([], rollingOut, null);
+        var rolledOut = WorkloadStatusHelper.GetEvents(rollingOut, ready, null);
+        var unchanged = WorkloadStatusHelper.GetEvents(ready, ready, null);
+
+        // assert
+        Assert.Equal(["RollingOut"], Reasons(started));
+        Assert.Equal("Rolling out the workload of generation 4", started[0].Note);
+        Assert.Equal(["Ready"], Reasons(rolledOut));
+        Assert.Equal((ResourceEventType.Normal, "Reconcile", "2/2 replicas available"), (rolledOut[0].Type, rolledOut[0].Action, rolledOut[0].Note));
+        Assert.Empty(unchanged);
+    }
+
+    [Fact]
+    public void A_Lost_Replica_Should_Be_Reported_As_Not_Ready_Rather_Than_As_A_Rollout()
+    {
+        // arrange
+        var ready = WorkloadStatusHelper.GetConditions(Resource(), Deployment(2, 2, 2), null, Now);
+        var degraded = WorkloadStatusHelper.GetConditions(Resource([.. ready]), Deployment(2, 1, 2), null, Now);
+        var changed = WorkloadStatusHelper.GetConditions(Resource(5, ready), Deployment(2, 2, 1), null, Now);
+
+        // act
+        var lost = WorkloadStatusHelper.GetEvents(ready, degraded, null);
+        var updated = WorkloadStatusHelper.GetEvents(ready, changed, null);
+
+        // assert - a new generation is a rollout, during which the workload is expectedly not ready
+        Assert.Equal(["NotReady"], Reasons(lost));
+        Assert.Equal(ResourceEventType.Warning, lost[0].Type);
+        Assert.Equal(["RollingOut"], Reasons(updated));
+    }
+
+    [Fact]
+    public void Every_Failure_To_Apply_A_Workload_Should_Be_Recorded()
+    {
+        // arrange
+        var failed = WorkloadStatusHelper.GetConditions(Resource(), null, "the secret 'kurrentdb' does not exist", Now);
+
+        // act
+        var first = WorkloadStatusHelper.GetEvents([], failed, "the secret 'kurrentdb' does not exist");
+        var again = WorkloadStatusHelper.GetEvents(failed, failed, "the secret 'kurrentdb' does not exist");
+
+        // assert - its repeats are the same event, which the recorder counts
+        Assert.Equal(first, again);
+        var applyFailed = Assert.Single(first);
+        Assert.Equal((ResourceEventType.Warning, "ApplyFailed", "the secret 'kurrentdb' does not exist"), (applyFailed.Type, applyFailed.Reason, applyFailed.Note));
+    }
+
+    [Fact]
+    public void A_Stalled_Rollout_Should_Be_Recorded_Once()
+    {
+        // arrange
+        var stalled = new V1DeploymentCondition("False", "Progressing", reason: "ProgressDeadlineExceeded", message: "ReplicaSet has timed out progressing");
+        var ready = WorkloadStatusHelper.GetConditions(Resource(), Deployment(2, 2, 2), null, Now);
+        var degraded = WorkloadStatusHelper.GetConditions(Resource([.. ready]), Deployment(2, 0, 2, 2, stalled), null, Now);
+
+        // act
+        var first = WorkloadStatusHelper.GetEvents(ready, degraded, null);
+        var again = WorkloadStatusHelper.GetEvents(degraded, degraded, null);
+
+        // assert
+        Assert.Equal(["NotReady", "ProgressDeadlineExceeded"], Reasons(first));
+        Assert.Equal("ReplicaSet has timed out progressing", first[1].Note);
+        Assert.Empty(again);
+    }
+
     [Fact]
     public void A_Rolled_Out_Workload_Should_Be_Ready()
     {

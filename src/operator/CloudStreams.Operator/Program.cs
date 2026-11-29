@@ -53,6 +53,8 @@ builder.Services.AddSingleton<OperatorLeadership>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<OperatorLeadership>());
 builder.Services.AddSingleton<CustomResourceDefinitionInstaller>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<CustomResourceDefinitionInstaller>());
+// the operator reports how gateways and brokers change as Kubernetes events, which 'kubectl describe' lists
+builder.Services.AddSingleton(provider => ActivatorUtilities.CreateInstance<KubernetesEventRecorder>(provider, KubernetesEventRecorder.OperatorController));
 builder.Services.AddSingleton(provider => new WorkloadFactory(provider.GetRequiredService<IOptions<OperatorOptions>>().Value, resourceStore.Kubernetes));
 builder.Services.AddHostedService<WorkloadReconciler>();
 builder.Services.AddHostedService<DeclaredResourceProvisioner>();

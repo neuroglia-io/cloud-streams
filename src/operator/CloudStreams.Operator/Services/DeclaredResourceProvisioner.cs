@@ -12,6 +12,7 @@
 // limitations under the License.
 
 using CloudStreams.Core.Api.Configuration;
+using CloudStreams.Core.Api.Services;
 using CloudStreams.Operator.Admission;
 using k8s.Autorest;
 
@@ -33,7 +34,9 @@ namespace CloudStreams.Operator.Services;
 /// <param name="store">The options of the Kubernetes store of resources</param>
 /// <param name="options">The options of the operator</param>
 /// <param name="definitions">The service that installs the CustomResourceDefinitions, which the resources are only created once it has</param>
-public class DeclaredResourceProvisioner(ILogger<DeclaredResourceProvisioner> logger, OperatorLeadership leadership, IKubernetes kubernetes, AdmissionWebhook webhook, KubernetesResourceStoreOptions store, IOptions<OperatorOptions> options, CustomResourceDefinitionInstaller definitions)
+/// <param name="events">The service used to record the Kubernetes events of the resources it creates</param>
+public class DeclaredResourceProvisioner(ILogger<DeclaredResourceProvisioner> logger, OperatorLeadership leadership, IKubernetes kubernetes, AdmissionWebhook webhook, KubernetesResourceStoreOptions store, IOptions<OperatorOptions> options, CustomResourceDefinitionInstaller definitions,
+    KubernetesEventRecorder events)
     : LeaderService(logger, leadership)
 {
 
@@ -150,6 +153,8 @@ public class DeclaredResourceProvisioner(ILogger<DeclaredResourceProvisioner> lo
         {
             await kubernetes.CustomObjects.CreateNamespacedCustomObjectAsync(resource, CloudStreamsDefaults.ResourceGroup, "v1", @namespace, kind.Plural, fieldManager: OperatorOptions.FieldManager, cancellationToken: cancellationToken).ConfigureAwait(false);
             this.Logger.LogInformation("Created the declared {kind} '{name}' of the namespace '{namespace}'", kind.Component, name, @namespace);
+            var regarding = new V1ObjectReference() { ApiVersion = $"{CloudStreamsDefaults.ResourceGroup}/v1", Kind = kind.Kind, Name = name, NamespaceProperty = @namespace };
+            events.Record(new(regarding, kind.Plural, ResourceEventType.Normal, "Provisioned", "Provision", $"Created from the {kind.Component}s the operator is configured to declare, e.g. by the chart's '{kind.Component}s' values"));
         }
         catch (HttpOperationException ex) when (ex.Response.StatusCode == HttpStatusCode.Conflict) { }
     }
