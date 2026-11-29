@@ -381,6 +381,9 @@ spec:
                     description: The annotations added to the replicas
                     additionalProperties:
                       type: string
+                  autoscaled:
+                    type: boolean
+                    description: Whether an autoscaler, e.g. a HorizontalPodAutoscaler or a KEDA ScaledObject, scales the workload, in which case the operator never sets its replicas, and replicas is ignored
                   endpoints:
                     type: object
                     description: The gateway's endpoints, i.e. how the public one is exposed, and whether, on which port and how the management one is served

@@ -245,7 +245,7 @@ CloudStreams:
 
 **Workloads.** The operator deploys a gateway or a broker in the Kubernetes namespace of its resource, with objects named `<name>-gateway` or `<name>-broker`:
 - **Objects:** a deployment, a service, a pod disruption budget, the ingresses and HTTPRoutes gateways ask for, a service account and its role binding, and a copy of the connection strings. They're owned by the resource: deleting the resource deletes them.
-- **`spec.workload`:** sets the replicas, the resources, the node selector, tolerations, affinity and topology spread constraints, and the pods' labels and annotations. For gateways, `endpoints` serves and exposes their endpoints (see [Exposure](#exposure)). The image, the command, the environment and the service account can't be set there: whoever may edit a gateway could otherwise run any code with its rights.
+- **`spec.workload`:** sets the replicas, the resources, the node selector, tolerations, affinity and topology spread constraints, and the pods' labels and annotations. `autoscaled` leaves the replicas to an autoscaler (see [Autoscaling](#autoscaling)). For gateways, `endpoints` serves and exposes their endpoints (see [Exposure](#exposure)). The image, the command, the environment and the service account can't be set there: whoever may edit a gateway could otherwise run any code with its rights.
 - **Status:** the operator reports `Ready`, `Progressing` and `Degraded` conditions, and the available replicas, which `kubectl get gateways` and the dashboard show, e.g. `kubectl wait --for=condition=Ready gateway/orders -n tenant-a`. It records how they change as events (see *Events* below).
 - **External workloads:** a gateway or a broker that creates its own resource annotates it `cloud-streams.io/workload: external`, and the operator doesn't deploy it. The chart's API is one.
 
@@ -471,13 +471,49 @@ POST /api/resources/v1/namespaces/{namespace}/subscriptions/{name}/skip?offset=4
 
 #### Broker replicas
 
-Several replicas of a broker can run side by side, for availability. A replica only handles a subscription while it holds a lease on it in Redis, so that every subscription is handled by a single replica, and every event is delivered once. Leases are renewed periodically. When the replica that handles a subscription dies, its lease expires and another replica takes the subscription over. A replica that fails to renew a lease in time stops handling the subscription before the lease can be acquired by another one. When a replica stops gracefully, it releases its leases so that others take over immediately.
+Several replicas of a broker can run side by side, for availability and throughput. A replica only handles a subscription while it holds a lease on it in Redis, so that every subscription is handled by a single replica, and every event is delivered once. Leases are renewed periodically. When the replica that handles a subscription dies, its lease expires and another replica takes the subscription over. A replica that fails to renew a lease in time stops handling the subscription before the lease can be acquired by another one. When a replica stops gracefully, it releases its leases so that others take over immediately.
+
+The replicas share the broker's subscriptions evenly:
+
+- **Fair share:** each replica registers itself in Redis, as long as a lease lasts, and handles at most the amount of subscriptions the broker selects divided by the amount of its replicas that are alive, rounded up. A replica that is added, by hand or by an autoscaler, therefore takes over its share within a renewal interval or two.
+- **Handover:** a replica past its share hands the subscriptions it acquired last over, as when it stops: it stops delivering, commits its offsets, and releases the lease, which another replica then acquires. Delivery remains at-least-once, and a deferred acknowledgement pending, kept in the subscription's status, survives the handover.
+- **Monitoring:** the `cloud_streams_broker_subscriptions_handled` gauge reports how many subscriptions each replica handles.
 
 ```yaml
 Leases:                          # e.g. CLOUDSTREAMS_BROKER_LEASES__DURATION=00:00:15
   Enabled: true                  # disabling leases is only safe with a single replica per subscription
   Duration: '00:00:15'           # how long a subscription stays unhandled when the replica that handles it dies
   RenewalInterval: '00:00:05'    # defaults to a third of the duration
+  Rebalance: true                # false lets the first replicas to start keep every subscription they acquire
+```
+
+#### Autoscaling
+
+Scaling is the concern of an autoscaler, e.g. a [HorizontalPodAutoscaler](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/) or [KEDA](https://keda.sh): Cloud Streams gives it what it needs.
+
+- **Ownership of the replicas:** an autoscaled workload must not have its replicas set by whoever deploys it, who would otherwise undo the autoscaler's work at every upgrade or reconciliation. Set `spec.workload.autoscaled: true` on a gateway or a broker in Kubernetes mode, or `autoscaled: true` on the chart's `gateway`, `broker`, or an item of `gateways` and `brokers`. The operator or the chart then never sets the replicas of the deployment, and ignores `replicas` and `replicaCount`. A deployment whose replicas were set before is scaled to one replica until the autoscaler scales it.
+- **Signal:** a broker is best scaled on the lag of its subscriptions, the `cloud_streams_broker_subscription_lag` gauge, which its replicas report for the subscriptions they handle. A gateway is best scaled on its CPU, or on the rate of the events it ingests, `cloud_streams_gateway_events_ingested_count`.
+- **Limits:** a subscription is handled by one replica at a time, so a broker gains nothing from more replicas than it has subscriptions. Replicas report lag only for the subscriptions they handle, so a broker scaled to zero reports none: keep at least one replica.
+
+For example, with KEDA and a Prometheus that receives the metrics of Cloud Streams (see [`deployments/grafana`](deployments/grafana)), where `job` is the broker's name:
+
+```yaml
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: orders-broker
+  namespace: tenant-a
+spec:
+  scaleTargetRef:
+    name: orders-broker            # the broker's deployment: '<name>-broker' in Kubernetes mode
+  minReplicaCount: 1
+  maxReplicaCount: 8               # at most one per subscription
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.monitoring:9090
+        query: sum(cloud_streams_broker_subscription_lag{job="orders"})
+        threshold: "1000"          # records yet to deliver per replica
 ```
 
 #### Catch-up and offset commits

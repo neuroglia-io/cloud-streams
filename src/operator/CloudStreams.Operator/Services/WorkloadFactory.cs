@@ -190,7 +190,8 @@ public class WorkloadFactory(OperatorOptions options, KubernetesResourceStoreOpt
             Metadata = Metadata(name),
             Spec = new()
             {
-                Replicas = workload.Replicas ?? defaults.Replicas,
+                // an autoscaler owns the replicas of an autoscaled workload: setting them would undo its scaling at every reconciliation
+                Replicas = workload.Autoscaled == true ? null : workload.Replicas ?? defaults.Replicas,
                 Selector = new() { MatchLabels = selector },
                 Template = new()
                 {

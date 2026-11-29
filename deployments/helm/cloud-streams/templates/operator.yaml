@@ -72,6 +72,8 @@
 {{- $name := required (printf "%ss[%d].name is required" $component $index) $item.name }}
 {{- $workload := dict }}
 {{- with $item.replicaCount }}{{ $_ := set $workload "replicas" . }}{{ end }}
+{{- /* an item is autoscaled as 'gateway' or 'broker' are, unless it says otherwise */}}
+{{- if hasKey $item "autoscaled" | ternary $item.autoscaled (index $.Values $component).autoscaled }}{{ $_ := set $workload "autoscaled" true }}{{ end }}
 {{- range $key := list "resources" "nodeSelector" "tolerations" "affinity" "topologySpreadConstraints" "podLabels" "podAnnotations" }}
 {{- with index $item $key }}{{ $_ := set $workload $key . }}{{ end }}
 {{- end }}

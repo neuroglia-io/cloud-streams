@@ -38,6 +38,7 @@ public class BrokerMetrics
     static readonly IReadOnlyList<double> AcknowledgementDurationBuckets = [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600, 1800, 3600];
 
     readonly ConcurrentDictionary<object, (string Subscription, Func<(string Stream, ulong Lag)?> Observe)> _lagSources = new();
+    Func<int>? _handledSubscriptions;
     bool _disposed;
 
     /// <summary>
@@ -55,6 +56,24 @@ public class BrokerMetrics
         this.TotalAcknowledgementTimeouts = this.Meter.CreateCounter<int>($"{MetricsPrefix}ack_timeouts_count", "{timeout}", "The total amount of deferred acknowledgements that expired before the subscriber called back");
         this.TotalDeadLetters = this.Meter.CreateCounter<int>($"{MetricsPrefix}dead_letters_count", "{event}", "The total amount of cloud events that could not be delivered, and have been dead-lettered");
         this.Meter.CreateObservableGauge($"{MetricsPrefix}subscription_lag", this.ObserveLags, "{event}", "The amount of records of its stream a subscription has yet to handle");
+        this.Meter.CreateObservableGauge($"{MetricsPrefix}subscriptions_handled", this.ObserveHandledSubscriptions, "{subscription}", "The amount of subscriptions the broker replica handles");
+    }
+
+    /// <inheritdoc/>
+    public virtual IDisposable ObserveHandledSubscriptions(Func<int> observe)
+    {
+        ArgumentNullException.ThrowIfNull(observe);
+        this._handledSubscriptions = observe;
+        return new Registration(() => Interlocked.CompareExchange(ref this._handledSubscriptions, null, observe));
+    }
+
+    /// <summary>
+    /// Observes the amount of subscriptions the broker replica handles
+    /// </summary>
+    /// <returns>The amount of subscriptions the broker replica handles, if it is known</returns>
+    protected virtual IEnumerable<Measurement<int>> ObserveHandledSubscriptions()
+    {
+        if (this._handledSubscriptions is { } observe) yield return new(observe());
     }
 
     /// <summary>
@@ -125,7 +144,7 @@ public class BrokerMetrics
         ArgumentNullException.ThrowIfNull(observe);
         var key = new object();
         this._lagSources[key] = (subscription, observe);
-        return new LagRegistration(() => this._lagSources.TryRemove(key, out _));
+        return new Registration(() => this._lagSources.TryRemove(key, out _));
     }
 
     /// <summary>
@@ -170,7 +189,7 @@ public class BrokerMetrics
         GC.SuppressFinalize(this);
     }
 
-    sealed class LagRegistration(Action unregister)
+    sealed class Registration(Action unregister)
         : IDisposable
     {
 

@@ -41,4 +41,19 @@ public interface ISubscriptionLeaseManager
     /// <returns>A new awaitable <see cref="Task"/></returns>
     Task ReleaseAsync(string subscription, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Registers the current replica as a member of its broker, or renews its membership, and counts the replicas of the broker that are alive, which share its
+    /// subscriptions
+    /// </summary>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
+    /// <returns>The amount of replicas of the broker that are alive, the current one included</returns>
+    Task<int> RenewMembershipAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Removes the current replica from the members of its broker, so that the others take over its share of the subscriptions at once
+    /// </summary>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
+    /// <returns>A new awaitable <see cref="Task"/></returns>
+    Task LeaveAsync(CancellationToken cancellationToken = default);
+
 }

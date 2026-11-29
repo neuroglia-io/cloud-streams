@@ -117,6 +117,24 @@ public class RecordingBrokerMetrics
         return new LagRegistration(this, observe);
     }
 
+    /// <summary>
+    /// Gets the function that returns the amount of subscriptions the broker replica handles, if any
+    /// </summary>
+    public Func<int>? HandledSubscriptions { get; private set; }
+
+    /// <inheritdoc/>
+    public IDisposable ObserveHandledSubscriptions(Func<int> observe)
+    {
+        this.HandledSubscriptions = observe;
+        return new HandledSubscriptionsRegistration(this);
+    }
+
+    sealed class HandledSubscriptionsRegistration(RecordingBrokerMetrics metrics)
+        : IDisposable
+    {
+        public void Dispose() => metrics.HandledSubscriptions = null;
+    }
+
     /// <inheritdoc/>
     public void Dispose() => GC.SuppressFinalize(this);
 

@@ -36,6 +36,13 @@ public class SubscriptionLeaseOptions
     public virtual TimeSpan? RenewalInterval { get; set; }
 
     /// <summary>
+    /// Gets/sets a boolean indicating whether or not the replicas of a broker share its subscriptions evenly. A replica then handles at most its fair share of them,
+    /// which is to say the amount of subscriptions the broker selects divided by the amount of its replicas that are alive, rounded up, and gives up the others, so
+    /// that the replicas that are added, e.g. by an autoscaler, take them over. Defaults to true
+    /// </summary>
+    public virtual bool Rebalance { get; set; } = true;
+
+    /// <summary>
     /// Gets the effective interval at which leases are renewed
     /// </summary>
     /// <returns>The effective interval at which leases are renewed</returns>
