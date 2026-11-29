@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>kubectl-cloud_streams</AssemblyName>
+    <RootNamespace>CloudStreams.Kubectl</RootNamespace>
+    <IsPackable>false</IsPackable>
+	<VersionPrefix>0.94.0</VersionPrefix>
+	<AssemblyVersion>$(VersionPrefix)</AssemblyVersion>
+	<FileVersion>$(VersionPrefix)</FileVersion>
+	<NeutralLanguage>en</NeutralLanguage>
+	<GenerateDocumentationFile>true</GenerateDocumentationFile>
+	<Copyright>Copyright © 2023-Present The Cloud Streams Authors. All rights reserved.</Copyright>
+	<RepositoryUrl>https://github.com/neuroglia-io/cloud-streams</RepositoryUrl>
+	<RepositoryType>git</RepositoryType>
+	<InvariantGlobalization>true</InvariantGlobalization>
+	<!-- Published as a self-contained single-file executable for each platform, see the 'publish-kubectl-plugin' job of .github/workflows/publish.yml -->
+	<!-- Not trimmed: KubernetesClient, and the YamlDotNet it reads kubeconfig files with, produce trim warnings -->
+	<EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+	<IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+	<PublishDocumentationFile>false</PublishDocumentationFile>
+	<CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="CloudStreams.UnitTests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="KubernetesClient" Version="17.0.14" />
+    <PackageReference Include="System.CommandLine" Version="2.0.15" />
+  </ItemGroup>
+
+</Project>

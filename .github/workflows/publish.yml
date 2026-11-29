@@ -59,6 +59,61 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login "${{ env.REGISTRY }}" --username "${{ github.actor }}" --password-stdin
           helm push "dist/cloud-streams-${version}.tgz" "oci://${{ env.REGISTRY }}/${OWNER,,}/charts"
 
+  publish-kubectl-plugin:
+    name: Publish kubectl plugin
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # required to upload the archives and the krew manifest to the release
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish, package and upload the plugin
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          if [ -z "$version" ]; then echo "The kubectl plugin is only published for releases"; exit 1; fi
+          project=src/cli/CloudStreams.Kubectl/CloudStreams.Kubectl.csproj
+          manifest=dist/cloud-streams.yaml
+          mkdir -p dist
+          # the leading comments of the template document its placeholders, and are dropped from the rendered manifest
+          sed '/^#/d' deployments/krew/cloud-streams.yaml > "$manifest"
+          # the krew version must be a 'v'-prefixed semantic version, whatever the tag looks like
+          sed -i "s|{{VERSION}}|v${version}|g; s|{{TAG}}|${TAG}|g" "$manifest"
+          # <.NET runtime identifier> <krew os> <krew arch>: every platform is cross-published from this runner
+          while read -r rid os arch; do
+            out="publish/${rid}"
+            dotnet publish "$project" -c Release -r "$rid" --self-contained -p:PublishSingleFile=true -p:Version="$version" -o "$out"
+            cp LICENSE "$out/"
+            if [ "$os" = "windows" ]; then
+              archive="kubectl-cloud_streams_${os}_${arch}.zip"
+              (cd "$out" && zip -9 "../../dist/${archive}" kubectl-cloud_streams.exe LICENSE)
+            else
+              archive="kubectl-cloud_streams_${os}_${arch}.tar.gz"
+              chmod +x "$out/kubectl-cloud_streams"
+              tar -czf "dist/${archive}" -C "$out" kubectl-cloud_streams LICENSE
+            fi
+            sha256="$(sha256sum "dist/${archive}" | cut -d ' ' -f 1)"
+            placeholder="SHA256_${os^^}_${arch^^}"
+            sed -i "s|{{${placeholder}}}|${sha256}|g" "$manifest"
+          done <<'EOF'
+          linux-x64 linux amd64
+          linux-arm64 linux arm64
+          osx-x64 darwin amd64
+          osx-arm64 darwin arm64
+          win-x64 windows amd64
+          EOF
+          if grep -n '{{' "$manifest"; then echo "The krew manifest has unsubstituted placeholders"; exit 1; fi
+          (cd dist && sha256sum kubectl-cloud_streams_* > checksums.txt)
+          cat dist/checksums.txt
+          gh release upload "$TAG" dist/kubectl-cloud_streams_* dist/cloud-streams.yaml dist/checksums.txt --clobber --repo "${{ github.repository }}"
+
   publish-api-image:
     name: Publish API image
     runs-on: ubuntu-latest
