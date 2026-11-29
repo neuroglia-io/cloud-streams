@@ -7,6 +7,7 @@
 {{- range $kinds }}{{ $statuses = append $statuses (printf "%s/status" .) }}{{ end }}
 {{- $crds := list }}
 {{- range $kinds }}{{ $crds = append $crds (printf "%s.cloud-streams.io" .) }}{{ end }}
+{{- $aggregated := eq (include "cloud-streams.aggregatedApi" .) "true" }}
 # The roles of Cloud Streams, as Kubernetes ClusterRoles (see the README's 'Kubernetes RBAC' section). They're aggregated to the 'view', 'edit' and 'admin'
 # ClusterRoles, and grant access to one namespace when bound with a RoleBinding, as the 'Namespaced' roles of Cloud Streams do
 apiVersion: rbac.authorization.k8s.io/v1
@@ -20,9 +21,16 @@ rules:
   - apiGroups: [ cloud-streams.io ]
     resources: {{ toJson (concat $kinds $statuses) }}
     verbs: [ get, list, watch ]
+  {{- if $aggregated }}
+  # reading through the aggregated API: the health of subscriptions, their dead letters and the cloud events of the namespace
+  - apiGroups: [ subresources.cloud-streams.io ]
+    resources: [ subscriptions/health, subscriptions/deadletters, cloudevents ]
+    verbs: [ get ]
+  {{- end }}
 ---
 # an operator suspends and resumes subscriptions, which edits their spec: Kubernetes RBAC can't restrict the fields a user edits, so this role may edit
-# subscriptions as a whole. Skipping an event or replaying from a time aren't plain verbs: they're API calls, which the API authorizes
+# subscriptions as a whole. Skipping an event or replaying from a time aren't plain verbs: they're subresources of the aggregated API, or calls to the
+# management API, which authorizes them with the roles of Cloud Streams
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -37,6 +45,17 @@ rules:
   - apiGroups: [ cloud-streams.io ]
     resources: [ subscriptions, subscriptions/status ]
     verbs: [ patch, update ]
+  {{- if $aggregated }}
+  # reading through the aggregated API: the health of subscriptions, their dead letters and the cloud events of the namespace
+  - apiGroups: [ subresources.cloud-streams.io ]
+    resources: [ subscriptions/health, subscriptions/deadletters, cloudevents ]
+    verbs: [ get ]
+  {{- end }}
+  {{- if $aggregated }}
+  - apiGroups: [ subresources.cloud-streams.io ]
+    resources: [ subscriptions/suspend, subscriptions/resume, subscriptions/skip, subscriptions/replay, subscriptions/redeliver ]
+    verbs: [ create ]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -49,6 +68,17 @@ rules:
   - apiGroups: [ cloud-streams.io ]
     resources: {{ toJson (concat $kinds $statuses) }}
     verbs: [ get, list, watch, create, update, patch, delete, deletecollection ]
+  {{- if $aggregated }}
+  # reading through the aggregated API: the health of subscriptions, their dead letters and the cloud events of the namespace
+  - apiGroups: [ subresources.cloud-streams.io ]
+    resources: [ subscriptions/health, subscriptions/deadletters, cloudevents ]
+    verbs: [ get ]
+  {{- end }}
+  {{- if $aggregated }}
+  - apiGroups: [ subresources.cloud-streams.io ]
+    resources: [ subscriptions/suspend, subscriptions/resume, subscriptions/skip, subscriptions/replay, subscriptions/redeliver ]
+    verbs: [ create ]
+  {{- end }}
 ---
 # The rights of the gateways the operator deploys, in their own namespace only, which the operator binds them to
 apiVersion: rbac.authorization.k8s.io/v1
@@ -307,6 +337,13 @@ rules:
     resources: [ validatingwebhookconfigurations ]
     resourceNames: [ {{ $fullname }} ]
     verbs: [ get, update, patch ]
+  {{- if $aggregated }}
+  # the CA bundle of the APIService of the aggregated API, when the operator issues its certificates
+  - apiGroups: [ apiregistration.k8s.io ]
+    resources: [ apiservices ]
+    resourceNames: [ v1.subresources.cloud-streams.io ]
+    verbs: [ get, update, patch ]
+  {{- end }}
   {{- if .Values.operator.manageCustomResourceDefinitions }}
   # the operator applies the CustomResourceDefinitions of Cloud Streams. Applying is a patch of a named object, even when it creates it, so both are limited
   # to their names

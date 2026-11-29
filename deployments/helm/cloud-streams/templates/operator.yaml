@@ -59,6 +59,11 @@
       "ConfigurationName" $fullname
       "CertificateSecret" (printf "%s-tls" $operator)
       "ManageCertificates" (not .Values.operator.webhook.certManager.enabled))
+    "AggregatedApi" (dict
+      "Enabled" (eq (include "cloud-streams.aggregatedApi" .) "true")
+      "ServiceName" (include "cloud-streams.apiObjectName" .)
+      "CertificateSecret" (printf "%s-tls" (include "cloud-streams.apiObjectName" .))
+      "ApiServiceName" "v1.subresources.cloud-streams.io")
     "LeaderElection" (dict "LeaseName" $operator))
   "CloudStreams" (dict "Resources" (dict "Store" "kubernetes" "Kubernetes" (dict "DefaultNamespace" (include "cloud-streams.defaultNamespace" .)))) }}
 {{- /* the gateways and brokers of the 'gateways' and 'brokers' lists, which the operator creates when they're missing, but never updates nor deletes */}}

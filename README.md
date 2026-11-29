@@ -309,7 +309,7 @@ Error from server: admission webhook "resources.cloud-streams.io" denied the req
 | operator | `<release>-operator` | `edit` | the reader's, and editing subscriptions, e.g. to suspend or resume them |
 | admin | `<release>-admin` | `admin` | every verb |
 
-- **Operations that need the API:** skipping an event, replaying from an offset or a time, and resuming a faulted subscription aren't plain verbs. They're API calls, which the API authorizes with the roles of Cloud Streams.
+- **Operations that aren't plain verbs:** skipping an event, replaying from a time, resuming a faulted subscription, and reading or redelivering dead letters. The Kubernetes API server serves them as subresources of the aggregated API, which Kubernetes RBAC authorizes (see *kubectl plugin* below). They're also calls to the management API, which authorizes them with the roles of Cloud Streams.
 - **Field-level rights:** Kubernetes RBAC can't restrict the fields a user edits: the `operator` ClusterRole may edit subscriptions as a whole, whereas the API only lets an operator suspend, resume, replay and skip.
 - **Components:** each one has only the rights it needs. The API manages the resources of the namespaces it serves. A gateway reads and writes those of its own namespace, and a broker reads its subscriptions, writes their status and records their events. Both read the CRDs, the schemas and the namespaces across the cluster. The operator manages the workloads' objects, and may write, but not read, the secrets of other namespaces, since it copies the connection strings there.
 
@@ -332,6 +332,23 @@ kubectl get subscriptions -A                  # with their phase, subscriber sta
 kubectl apply -f subscription.yaml            # the same YAML as the dashboard and the API
 kubectl -n orders patch subscription billing --type merge -p '{"spec":{"suspended":true}}'
 ```
+
+**kubectl plugin.** `kubectl cloud-streams` lists subscriptions with their lag, describes them with their fault and their events, and operates them: it suspends, resumes, skips the event that faulted a subscription, replays it from a time, and reads and redelivers its dead letters. It reads the stream of a namespace too. See [its documentation](src/cli/CloudStreams.Kubectl/README.md) for how to install it, with krew or from the binaries of a release.
+
+```shell
+kubectl cloud-streams get subscriptions -n orders           # with their phase, lag and faulted offset
+kubectl cloud-streams skip billing -n orders                # the event that faulted it, read from its status
+kubectl cloud-streams replay billing -n orders --from 2026-11-28T00:00:00Z
+kubectl cloud-streams dead-letters billing -n orders
+```
+
+It calls the subresources of the aggregated API `subresources.cloud-streams.io/v1`, which the API serves to the Kubernetes API server, with `api.aggregation.enabled`, true by default in Kubernetes mode:
+- **Authentication:** the API server authenticates the user, with any credentials of their kubeconfig, and proxies the request over TLS with its front-proxy client certificate. The API trusts the user that certificate vouches for, and no one else: it reads the CA and the allowed names from the `kube-system/extension-apiserver-authentication` ConfigMap.
+- **Authorization:** the API asks the API server, with a SubjectAccessReview, whether the user may `get` what reads, i.e. `subscriptions/health`, `subscriptions/deadletters` and `cloudevents`, and `create` what acts, i.e. `subscriptions/suspend`, `resume`, `skip`, `replay` and `redeliver`. The reader ClusterRole grants the former, and the operator and admin ClusterRoles both. `kubectl auth can-i` can't name a subresource of a group that serves no parent resource: use `--as` instead, e.g. `kubectl get --raw <path> --as=<user>`. Failures are Kubernetes `Status` objects, as for any resource.
+- **Paths:** `/apis/subresources.cloud-streams.io/v1/namespaces/{namespace}/subscriptions/{name}/{subresource}`, and `.../namespaces/{namespace}/cloudevents`, e.g. `kubectl get --raw /apis/subresources.cloud-streams.io/v1/namespaces/orders/subscriptions/billing/health`, or `echo '{}' | kubectl create --raw .../billing/suspend -f -`.
+- **Certificates:** the API serves the aggregated API on port 8443, `api.aggregation.port`, with a certificate the operator issues with the CA of its webhook, and sets the CA bundle of the APIService. With `operator.webhook.certManager.enabled`, cert-manager issues it, and its CA injector sets the bundle. The API reloads a renewed certificate without restarting.
+- **One per cluster:** the `v1.subresources.cloud-streams.io` APIService is cluster-wide: a single release may enable it.
+- **Availability:** while the API is down, the APIService is unavailable. Discovery then warns about its group, and Kubernetes can't finish deleting namespaces, as with any aggregated API, e.g. metrics-server.
 
 **CustomResourceDefinitions.**
 - **Source:** they're generated from the definitions of Cloud Streams, and shipped in the chart's `crds/` directory. A test fails if they drift from the definitions. `CLOUDSTREAMS_UPDATE_CRDS=true dotnet test --filter CustomResourceDefinitionTests` regenerates them.

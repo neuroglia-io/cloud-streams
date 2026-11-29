@@ -78,9 +78,14 @@ builder.Services.AddSingleton<ICloudEventDeduplicator, RedisCloudEventDeduplicat
 builder.Services.AddScoped<ICloudEventPublisher, MediatorCloudEventPublisher>();
 builder.Services.AddSingleton<RegisteredSchemaResolver>();
 
+// in Kubernetes mode, the Kubernetes API server may serve the operations of subscriptions that aren't plain verbs, authorized by Kubernetes RBAC
+builder.AddCloudStreamsAggregatedApi();
+
 using var app = builder.Build();
 
 app.UseForwardedHeaders();
+// the aggregated API is served on its own port, to the Kubernetes API server only
+app.UseCloudStreamsAggregatedApi();
 app.UseManagementApiIsolation();
 
 if (app.Environment.IsDevelopment()) app.UseWebAssemblyDebugging();

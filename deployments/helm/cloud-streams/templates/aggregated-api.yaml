@@ -1,0 +1,86 @@
+{{- if eq (include "cloud-streams.aggregatedApi" .) "true" }}
+{{- $fullname := include "cloud-streams.fullname" . }}
+{{- $api := include "cloud-streams.apiObjectName" . }}
+{{- $operator := printf "%s-operator" $fullname | trunc 63 | trimSuffix "-" }}
+{{- $certManager := .Values.operator.webhook.certManager }}
+# The aggregated API, which the API serves: the Kubernetes API server serves its subresources of subscriptions, e.g. 'subscriptions/skip', which the
+# 'kubectl cloud-streams' plugin calls, authorized by Kubernetes RBAC (see the README's 'kubectl plugin' section). The operator sets its CA bundle, unless
+# cert-manager's CA injector does. It is cluster-wide: a single release of the cluster may serve it
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata:
+  name: v1.subresources.cloud-streams.io
+  labels:
+    {{- include "cloud-streams.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+  {{- if $certManager.enabled }}
+  annotations:
+    cert-manager.io/inject-ca-from: {{ printf "%s/%s-tls" .Release.Namespace $api }}
+  {{- end }}
+spec:
+  group: subresources.cloud-streams.io
+  version: v1
+  groupPriorityMinimum: 1000
+  versionPriority: 15
+  service:
+    name: {{ $api }}
+    namespace: {{ .Release.Namespace }}
+    port: 443
+---
+# the API asks the Kubernetes API server whether the users it proxies requests for may perform them
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $api }}-auth-delegator
+  labels:
+    {{- include "cloud-streams.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "cloud-streams.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# the API reads how the Kubernetes API server authenticates to it: the CA of its front proxy's client certificate, and the headers that name the user
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $api }}-authentication-reader
+  namespace: kube-system
+  labels:
+    {{- include "cloud-streams.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: extension-apiserver-authentication-reader
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "cloud-streams.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- if $certManager.enabled }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $api }}-tls
+  labels:
+    {{- include "cloud-streams.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  secretName: {{ $api }}-tls
+  dnsNames:
+    - {{ $api }}
+    - {{ $api }}.{{ .Release.Namespace }}
+    - {{ $api }}.{{ .Release.Namespace }}.svc
+    - {{ $api }}.{{ .Release.Namespace }}.svc.cluster.local
+  issuerRef:
+    {{- if $certManager.issuerRef }}
+    {{- toYaml $certManager.issuerRef | nindent 4 }}
+    {{- else }}
+    name: {{ $operator }}
+    kind: Issuer
+    {{- end }}
+{{- end }}
+{{- end }}

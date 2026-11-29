@@ -1,0 +1,67 @@
+# Krew plugin manifest TEMPLATE of the 'kubectl cloud-streams' plugin.
+#
+# Do not install from this file: the {{...}} placeholders are substituted by the 'publish-kubectl-plugin' job
+# of .github/workflows/publish.yml, which uploads the rendered manifest to each GitHub release as 'cloud-streams.yaml'.
+#   {{TAG}}                the tag of the release, e.g. v0.94.0
+#   {{VERSION}}            the krew version of the plugin, i.e. the tag, which must be a 'v'-prefixed semantic version
+#   {{SHA256_<OS>_<ARCH>}} the sha256 of the archive of each platform
+apiVersion: krew.googlecontainertools.github.com/v1alpha2
+kind: Plugin
+metadata:
+  name: cloud-streams
+spec:
+  version: "{{VERSION}}"
+  homepage: https://github.com/neuroglia-io/cloud-streams
+  shortDescription: Operate Cloud Streams subscriptions and event streams
+  description: |
+    Operates the subscriptions of Cloud Streams, a cloud event broker for Kubernetes,
+    and reads its cloud event streams.
+
+    List subscriptions with their lag, describe them with their fault and recent events,
+    suspend, resume, skip the event a faulted subscription is stuck on, replay a subscription,
+    list and redeliver its dead letters, and read or follow the cloud event stream of a namespace.
+  caveats: |
+    Most commands go through the Cloud Streams aggregated API (subresources.cloud-streams.io/v1),
+    which the Cloud Streams Helm chart installs when 'api.aggregation.enabled' is true.
+
+    Reading health, dead letters and cloud events requires the 'get' verb, and actions
+    (suspend, resume, skip, replay, redeliver) the 'create' verb, on the matching resources of the
+    'subresources.cloud-streams.io' group: the chart's reader, operator and admin ClusterRoles grant them.
+
+    Run 'kubectl cloud-streams --help' to get started.
+  platforms:
+  - selector:
+      matchLabels:
+        os: linux
+        arch: amd64
+    uri: https://github.com/neuroglia-io/cloud-streams/releases/download/{{TAG}}/kubectl-cloud_streams_linux_amd64.tar.gz
+    sha256: "{{SHA256_LINUX_AMD64}}"
+    bin: kubectl-cloud_streams
+  - selector:
+      matchLabels:
+        os: linux
+        arch: arm64
+    uri: https://github.com/neuroglia-io/cloud-streams/releases/download/{{TAG}}/kubectl-cloud_streams_linux_arm64.tar.gz
+    sha256: "{{SHA256_LINUX_ARM64}}"
+    bin: kubectl-cloud_streams
+  - selector:
+      matchLabels:
+        os: darwin
+        arch: amd64
+    uri: https://github.com/neuroglia-io/cloud-streams/releases/download/{{TAG}}/kubectl-cloud_streams_darwin_amd64.tar.gz
+    sha256: "{{SHA256_DARWIN_AMD64}}"
+    bin: kubectl-cloud_streams
+  - selector:
+      matchLabels:
+        os: darwin
+        arch: arm64
+    uri: https://github.com/neuroglia-io/cloud-streams/releases/download/{{TAG}}/kubectl-cloud_streams_darwin_arm64.tar.gz
+    sha256: "{{SHA256_DARWIN_ARM64}}"
+    bin: kubectl-cloud_streams
+  - selector:
+      matchLabels:
+        os: windows
+        arch: amd64
+    uri: https://github.com/neuroglia-io/cloud-streams/releases/download/{{TAG}}/kubectl-cloud_streams_windows_amd64.zip
+    sha256: "{{SHA256_WINDOWS_AMD64}}"
+    bin: kubectl-cloud_streams.exe
