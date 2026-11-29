@@ -140,4 +140,51 @@ public sealed class DeliveryModeTests(CloudStreamsFixture fixture, ITestOutputHe
         Assert.All(endpoint.Deliveries.Skip(2), d => Assert.True(d.Batched));
     }
 
+    [Fact]
+    public async Task A_Key_Whose_Delivery_Is_Retried_Should_Not_Hold_Back_The_Other_Keys()
+    {
+        // arrange - the subscriber refuses the first two attempts at the first event, of key 'slow'. At most 4 events are in flight, so that the 12 events of key
+        // 'fast' take several reads
+        var attempts = 0;
+        var endpoint = fixture.Subscriber.Register(Name(), d => d.Event.GetProperty("subject").GetString() == "slow" && Interlocked.Increment(ref attempts) <= 2 ? 503 : 200);
+        await SubscribeAsync(Name(), Source(), endpoint, spec =>
+        {
+            spec.Subscriber.Ordering = new() { Key = CloudEventAttributes.Subject, MaxConcurrency = 2, MaxInFlight = 4 };
+            spec.Subscriber.RetryPolicy = new() { MaxAttempts = 5, BackoffDuration = RetryBackoffDuration.Constant(Duration.FromSeconds(1)) };
+        });
+        (string Id, string? Subject)[] events = [("slow-0", "slow"), .. Enumerable.Range(0, 12).Select(i => ($"fast-{i}", (string?)"fast"))];
+
+        // act
+        await PublishAsync(Source(), events);
+
+        // assert - every event of key 'fast' is delivered while the one of key 'slow' is retried, and the offset waits for it. The subscriber records every attempt,
+        // the two it refused included
+        var deliveries = await endpoint.WaitForAsync(15);
+        Assert.Equal(events.Skip(1).Select(e => e.Id), deliveries.Where(d => d.Id != "slow-0").Select(d => d.Id));
+        Assert.Equal(3, deliveries.Count(d => d.Id == "slow-0"));
+        Assert.Equal("slow-0", deliveries[^1].Id);
+        await WaitForAckedOffsetAsync(Name(), 13);
+    }
+
+    [Fact]
+    public async Task Deliveries_To_An_Endpoint_That_Signs_Them_Should_Be_Verifiable()
+    {
+        // arrange - the signing secret is read from the environment of the broker
+        var endpoint = fixture.Subscriber.Register(Name());
+        await SubscribeAsync(Name(), Source(), endpoint, spec => spec.Subscriber.Endpoint = new(spec.Subscriber.Endpoint!.Uri) { Signing = new() { Use = new(CloudStreamsFixture.SigningSecretName) } });
+
+        // act
+        await PublishAsync(Source(), [("signed-0", null), ("signed-1", null)]);
+
+        // assert - each delivery is signed over the bytes received, and identified by its subscription and offset
+        var deliveries = await endpoint.WaitForAsync(2);
+        var key = CloudStreams.Core.Transports.Authentication.WebhookSignature.DecodeSecret(CloudStreamsFixture.SigningSecret);
+        for (var i = 0; i < deliveries.Count; i++)
+        {
+            var webhook = deliveries[i].Webhook!;
+            Assert.Equal($"default/{Name()}/{i}", webhook.Id);
+            Assert.True(CloudStreams.Core.Transports.Authentication.WebhookSignature.Verify([key], webhook.Id, webhook.Timestamp, webhook.Signature, webhook.Body, DateTimeOffset.UtcNow, out var reason), reason);
+        }
+    }
+
 }

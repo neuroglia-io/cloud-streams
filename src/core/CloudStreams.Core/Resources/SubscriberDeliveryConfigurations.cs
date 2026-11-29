@@ -55,6 +55,11 @@ public record SubscriberOrderingConfiguration
     public const int DefaultMaxConcurrency = 8;
 
     /// <summary>
+    /// Gets the default maximum amount of cloud events that may have been read, and not been handled yet
+    /// </summary>
+    public const int DefaultMaxInFlight = 1000;
+
+    /// <summary>
     /// Gets/sets the name of the context attribute whose value is the key cloud events are ordered by, e.g. <c>subject</c>. Cloud events that do not define it share
     /// a single key
     /// </summary>
@@ -67,5 +72,12 @@ public record SubscriberOrderingConfiguration
     /// </summary>
     [DataMember(Order = 2, Name = "maxConcurrency"), JsonPropertyOrder(2), JsonPropertyName("maxConcurrency"), YamlMember(Order = 2, Alias = "maxConcurrency")]
     public virtual int? MaxConcurrency { get; set; }
+
+    /// <summary>
+    /// Gets/sets the maximum amount of cloud events that may have been read, and not been handled yet, which bounds how far the keys being delivered may get ahead of
+    /// the oldest cloud event not delivered yet, and how much memory they use. Defaults to 1000
+    /// </summary>
+    [DataMember(Order = 3, Name = "maxInFlight"), JsonPropertyOrder(3), JsonPropertyName("maxInFlight"), YamlMember(Order = 3, Alias = "maxInFlight")]
+    public virtual int? MaxInFlight { get; set; }
 
 }

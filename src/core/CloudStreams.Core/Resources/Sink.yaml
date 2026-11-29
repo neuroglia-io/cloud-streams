@@ -38,6 +38,10 @@ spec:
                           type: object
                           description: Exactly one of basic, bearer, apiKey, oauth2 or oidc. Each holds its values, or names the secret that holds them with 'use'
                           x-kubernetes-preserve-unknown-fields: true
+                        signing:
+                          type: object
+                          description: How to sign deliveries, following the Standard Webhooks specification. A secret, and a previous one while rotating it, or the secret that holds them with 'use'
+                          x-kubernetes-preserve-unknown-fields: true
                       required: [ uri ]
               required: [ endpoint ]
           required:

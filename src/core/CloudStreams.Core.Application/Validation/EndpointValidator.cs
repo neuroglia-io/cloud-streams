@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using CloudStreams.Core.Transports.Authentication;
 using System.Text.RegularExpressions;
 
 namespace CloudStreams.Core.Application.Validation;
@@ -36,13 +37,20 @@ public static partial class EndpointValidator
             errors.Add((path, $"'{path}' must be set"));
             return errors;
         }
-        var uriPath = endpoint.Authentication == null ? path : $"{path}.uri";
+        var uriPath = endpoint.IsDefinition ? $"{path}.uri" : path;
         if (consume)
         {
             if (!TransportAddress.TryParse(endpoint.Uri, true, out _, out var error)) errors.Add((uriPath, $"'{uriPath}' is not an address cloud events can be consumed from: {error}"));
         }
         else if (!TransportAddress.IsValidSink(endpoint.Uri, out var error)) errors.Add((uriPath, $"'{uriPath}' is not an address cloud events can be delivered to: {error}"));
         if (endpoint.Authentication != null) errors.AddRange(ValidateAuthentication(endpoint.Authentication, endpoint.Uri.IsAbsoluteUri ? endpoint.Uri.Scheme : null, $"{path}.authentication"));
+        if (endpoint.Signing != null)
+        {
+            // deliveries over other transports have no HTTP request to sign: their messages are authenticated by the transport itself
+            if (consume) errors.Add(($"{path}.signing", $"'{path}.signing' only applies to the endpoints cloud events are delivered to"));
+            else if (TransportAddress.IsTransport(endpoint.Uri)) errors.Add(($"{path}.signing", $"'{path}.signing' only applies to HTTP endpoints"));
+            errors.AddRange(ValidateSigning(endpoint.Signing, $"{path}.signing"));
+        }
         return errors;
     }
 
@@ -90,6 +98,32 @@ public static partial class EndpointValidator
             case OAuth2AuthenticationPolicyBase oauth2:
                 errors.AddRange(ValidateOAuth2(oauth2, policyPath));
                 break;
+        }
+        return errors;
+    }
+
+    /// <summary>
+    /// Validates the specified signing policy
+    /// </summary>
+    /// <param name="signing">The policy to validate</param>
+    /// <param name="path">The path of the policy in the resource, used to key errors</param>
+    /// <returns>The errors, keyed by the path of the property they concern, if any</returns>
+    public static IReadOnlyList<(string Path, string Error)> ValidateSigning(SigningPolicy signing, string path)
+    {
+        ArgumentNullException.ThrowIfNull(signing);
+        var errors = new List<(string, string)>();
+        if (signing.Use != null)
+        {
+            if (string.IsNullOrWhiteSpace(signing.Use.Name)) errors.Add(($"{path}.use", $"'{path}.use' must name a secret"));
+            else if (!SecretReference.IsValidPath(signing.Use.Name)) errors.Add(($"{path}.use", $"'{signing.Use.Name}' is not a valid secret path: {SecretReference.PathRules}"));
+            if (signing.Use.Provider != null && !SecretProviders.AsEnumerable().Contains(signing.Use.Provider)) errors.Add(($"{path}.use", $"'{signing.Use.Provider}' is not a secret provider: use one of {string.Join(", ", SecretProviders.AsEnumerable())}"));
+        }
+        else if (string.IsNullOrWhiteSpace(signing.Secret)) errors.Add(($"{path}.secret", $"'{path}.secret' must be set, unless a secret is used"));
+        foreach (var (key, value) in new[] { ("secret", signing.Secret), ("previous", signing.Previous) })
+        {
+            if (string.IsNullOrWhiteSpace(value)) continue;
+            try { WebhookSignature.DecodeSecret(value); }
+            catch (FormatException ex) { errors.Add(($"{path}.{key}", $"'{path}.{key}' is not a valid signing secret: {ex.Message}")); }
         }
         return errors;
     }

@@ -12,6 +12,7 @@
 // limitations under the License.
 
 using CloudStreams.Core.Application.Services;
+using CloudStreams.Core.Transports.Authentication;
 using Neuroglia.Data.Infrastructure.EventSourcing;
 using System.Globalization;
 
@@ -81,7 +82,9 @@ public class RedeliverDeadLetterCommandHandler(IResourceRepository resources, ID
         HttpStatusCode status;
         try
         {
-            KeyValuePair<string, string>[] headers = [new(CloudStreamsHeaders.Subscription, subscription.GetName()), new(CloudStreamsHeaders.Offset, deadLetter.EventOffset.ToString(CultureInfo.InvariantCulture))];
+            // the subscriber never accepted the cloud event: its redelivery is the same message as its original delivery
+            KeyValuePair<string, string>[] headers = [new(CloudStreamsHeaders.Subscription, subscription.GetName()), new(CloudStreamsHeaders.Offset, deadLetter.EventOffset.ToString(CultureInfo.InvariantCulture)),
+                new(WebhookSignature.IdHeader, WebhookSignature.GetMessageId(subscription.GetNamespace(), subscription.GetName(), deadLetter.EventOffset))];
             status = await delivery.SendAsync(DeliveryTarget.Of(subscription.Spec.Subscriber, subscription.GetNamespace()), deadLetter.Event, headers, "The subscriber", timeout.Token).ConfigureAwait(false);
         }
         catch (HttpRequestException ex) when (ex.StatusCode.HasValue)

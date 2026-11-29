@@ -99,13 +99,23 @@ public class EventsController(IMediator mediator, IGatewayConfiguration configur
             this.SetRetryAfter(TimeSpan.FromSeconds(5));
             return ProblemResult(GatewayUnavailableProblemType, HttpStatusCode.ServiceUnavailable, "The gateway is starting: its configuration has not been loaded yet. Please retry later");
         }
-        var authorization = await publishers.AuthorizeAsync(this.HttpContext, target, cancellationToken).ConfigureAwait(false);
+        // the body is read at most once: by the authorizer, if the request is signed, or below
+        var bodyRead = false;
+        byte[]? body = null;
+        async Task<byte[]?> ReadBodyOnceAsync(CancellationToken token)
+        {
+            if (bodyRead) return body;
+            body = await this.ReadBodyAsync(target.Spec.Ingestion?.MaxRequestBodySize, token).ConfigureAwait(false);
+            bodyRead = true;
+            return body;
+        }
+        var authorization = await publishers.AuthorizeAsync(this.HttpContext, target, ReadBodyOnceAsync, cancellationToken).ConfigureAwait(false);
         if (!authorization.Allowed) return ProblemResult(authorization.Status == (int)HttpStatusCode.Unauthorized ? UnauthorizedProblemType : ForbiddenProblemType, (HttpStatusCode)authorization.Status, authorization.Reason ?? "The publisher may not publish to the gateway");
         var ingestion = target.Spec.Ingestion;
         var mode = CloudEventHttpBinding.GetContentMode(this.Request.ContentType, this.Request.Headers.ContainsKey(CloudEventHttpBinding.SpecVersionHeader));
         if (mode == CloudEventContentMode.Unsupported) return ProblemResult(UnsupportedMediaTypeProblemType, HttpStatusCode.UnsupportedMediaType,
             $"Cloud events must be published as '{CloudEventContentType.Json}', as '{CloudEventHttpBinding.BatchContentType}', or in the binary content mode, which requires the '{CloudEventHttpBinding.SpecVersionHeader}' header");
-        var body = await this.ReadBodyAsync(ingestion?.MaxRequestBodySize, cancellationToken).ConfigureAwait(false);
+        body = await ReadBodyOnceAsync(cancellationToken).ConfigureAwait(false);
         if (body == null) return ProblemResult(PayloadTooLargeProblemType, HttpStatusCode.RequestEntityTooLarge, $"The request's body must not exceed {ingestion!.MaxRequestBodySize} bytes");
         if (mode == CloudEventContentMode.Batch) return await this.PublishBatchAsync(body, target, authorization, cancellationToken).ConfigureAwait(false);
         CloudEvent e;

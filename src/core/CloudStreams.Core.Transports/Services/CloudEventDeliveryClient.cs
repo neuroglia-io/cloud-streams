@@ -13,6 +13,7 @@
 
 using CloudStreams.Core.Resources;
 using CloudStreams.Core.Transports.Authentication;
+using CloudStreams.Core.Transports.Secrets;
 using Neuroglia.Eventing.CloudEvents;
 using System.Net;
 
@@ -50,12 +51,20 @@ public sealed record DeliveryTarget(Endpoint? Endpoint, string? Sink, string? Na
 /// <param name="sinks">The transports, other than HTTP, cloud events can be delivered over</param>
 /// <param name="credentials">The service used to resolve the credentials of endpoints, if any</param>
 /// <param name="endpoints">The service used to resolve the endpoints of sinks, if any</param>
+/// <param name="secrets">The service used to read the signing secrets of endpoints, if any</param>
+/// <param name="timeProvider">The service used to tell the time requests are signed at</param>
 /// <remarks>
+/// <para>
 /// Whatever the transport, a failed delivery is reported as an <see cref="HttpRequestException"/>: with the status code the subscriber responded with, if it refused the
 /// cloud events, or without one if it could not be reached, or if its sink, its secret or its token could not be resolved, which retry policies always retry.
 /// Retries, circuit breakers and dead letters therefore work the same with every transport
+/// </para>
+/// <para>
+/// Endpoints that configure signing are signed following the Standard Webhooks specification, over the exact bytes sent: the <c>webhook-id</c> header, which callers
+/// set, is then signed with the time of the attempt
+/// </para>
 /// </remarks>
-public class CloudEventDeliveryClient(HttpClient httpClient, IEnumerable<ICloudEventSink>? sinks = null, ICredentialResolver? credentials = null, IEndpointResolver? endpoints = null)
+public class CloudEventDeliveryClient(HttpClient httpClient, IEnumerable<ICloudEventSink>? sinks = null, ICredentialResolver? credentials = null, IEndpointResolver? endpoints = null, ISecretStore? secrets = null, TimeProvider? timeProvider = null)
 {
 
     /// <summary>
@@ -110,6 +119,7 @@ public class CloudEventDeliveryClient(HttpClient httpClient, IEnumerable<ICloudE
         ArgumentNullException.ThrowIfNull(headers);
         Endpoint endpoint;
         TransportCredentials? resolvedCredentials;
+        IReadOnlyList<byte[]>? signingKeys = null;
         try
         {
             endpoint = target.Endpoint ?? (target.Sink == null ? throw new InvalidOperationException($"{description} has neither an endpoint nor a sink")
@@ -118,6 +128,7 @@ public class CloudEventDeliveryClient(HttpClient httpClient, IEnumerable<ICloudE
             resolvedCredentials = endpoint.Authentication == null ? null
                 : credentials == null ? throw new InvalidOperationException("Authenticated endpoints cannot be delivered to here")
                 : await credentials.ResolveAsync(endpoint.Authentication, target.Namespace, cancellationToken).ConfigureAwait(false);
+            if (endpoint.Signing != null && !TransportAddress.IsTransport(endpoint.Uri)) signingKeys = await WebhookSignature.ResolveKeysAsync(secrets, endpoint.Signing, target.Namespace, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -132,6 +143,7 @@ public class CloudEventDeliveryClient(HttpClient httpClient, IEnumerable<ICloudE
             foreach (var (name, value) in headers) request.Headers.TryAddWithoutValidation(name, value);
             try { if (resolvedCredentials != null) await resolvedCredentials.AuthenticateAsync(request, cancellationToken).ConfigureAwait(false); }
             catch (Exception ex) when (ex is not OperationCanceledException) { throw new HttpRequestException($"{description} at {target} could not be authenticated to: {ex.Message}", ex); }
+            if (signingKeys != null) await SignAsync(request, signingKeys, (timeProvider ?? TimeProvider.System).GetUtcNow(), cancellationToken).ConfigureAwait(false);
             return await this.SendAsync(request, description, cancellationToken).ConfigureAwait(false);
         }
         if (!TransportAddress.TryParse(uri, false, out var address, out var error)) throw new HttpRequestException($"{description} has an invalid address '{uri}': {error}");
@@ -163,6 +175,34 @@ public class CloudEventDeliveryClient(HttpClient httpClient, IEnumerable<ICloudE
         var responseContent = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(responseContent)) reason = $"{reason}: {responseContent}";
         throw new HttpRequestException(reason, null, response.StatusCode);
+    }
+
+    /// <summary>
+    /// Signs the specified request, following the Standard Webhooks specification
+    /// </summary>
+    /// <param name="request">The request to sign</param>
+    /// <param name="keys">The keys to sign the request with</param>
+    /// <param name="now">The time the request is sent at</param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
+    /// <returns>A new awaitable <see cref="Task"/></returns>
+    /// <remarks>A request without a <c>webhook-id</c> header is given a new one, which a retry of it does not share</remarks>
+    protected static async Task SignAsync(HttpRequestMessage request, IReadOnlyList<byte[]> keys, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(keys);
+        string id;
+        if (request.Headers.TryGetValues(WebhookSignature.IdHeader, out var ids)) id = ids.First();
+        else
+        {
+            id = $"msg_{Guid.NewGuid():N}";
+            request.Headers.TryAddWithoutValidation(WebhookSignature.IdHeader, id);
+        }
+        var body = request.Content == null ? [] : await request.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+        var timestamp = now.ToUnixTimeSeconds();
+        request.Headers.Remove(WebhookSignature.TimestampHeader);
+        request.Headers.Remove(WebhookSignature.SignatureHeader);
+        request.Headers.TryAddWithoutValidation(WebhookSignature.TimestampHeader, timestamp.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        request.Headers.TryAddWithoutValidation(WebhookSignature.SignatureHeader, WebhookSignature.Sign(keys, id, timestamp, body));
     }
 
 }

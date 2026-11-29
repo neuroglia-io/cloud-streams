@@ -37,6 +37,13 @@ public record IngestionPublisher
     public virtual ApiKeyAuthenticationPolicy? ApiKey { get; set; }
 
     /// <summary>
+    /// Gets/sets the secret the requests of the publisher are signed with, if any, following the Standard Webhooks specification: the gateway identifies the publisher
+    /// by requests whose signature it verifies, and whose timestamp is no more than 5 minutes off
+    /// </summary>
+    [DataMember(Order = 6, Name = "signature"), JsonPropertyOrder(6), JsonPropertyName("signature"), YamlMember(Order = 6, Alias = "signature")]
+    public virtual SigningPolicy? Signature { get; set; }
+
+    /// <summary>
     /// Gets/sets the subject (<c>sub</c> claim) of the bearer tokens that identify the publisher, if any
     /// </summary>
     [DataMember(Order = 3, Name = "subject"), JsonPropertyOrder(3), JsonPropertyName("subject"), YamlMember(Order = 3, Alias = "subject")]

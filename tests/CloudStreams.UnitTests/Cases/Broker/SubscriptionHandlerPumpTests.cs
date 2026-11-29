@@ -17,7 +17,7 @@ using System.Text.Json;
 namespace CloudStreams.UnitTests.Cases.Broker;
 
 /// <summary>
-/// Covers the delivery of cloud events in batches, and in parallel in order per key (see #212)
+/// Covers the delivery of cloud events in batches, and in parallel in order per key (see #212), without holding back the other keys while one is retried
 /// </summary>
 public class SubscriptionHandlerPumpTests
 {
@@ -174,12 +174,14 @@ public class SubscriptionHandlerPumpTests
         Assert.Equal([ids[0], ids[2], ids[4]], delivered.Where(id => Array.IndexOf(ids, id) % 2 == 0));
         Assert.Equal([ids[1], ids[3], ids[5]], delivered.Where(id => Array.IndexOf(ids, id) % 2 == 1));
         Assert.True(delivered.IndexOf(ids[5]) < delivered.IndexOf(ids[4]), $"Expected the events of key 'b' not to wait for those of key 'a', got {string.Join(", ", delivered.Select(id => Array.IndexOf(ids, id)))}");
-        // the offset is only committed once the whole page has been delivered
-        Assert.Equal([6ul], context.Patches.OffsetsWrittenTo());
+        // commits are coalesced, and never move backwards
+        var offsets = context.Patches.OffsetsWrittenTo();
+        Assert.Equal(6ul, offsets[^1]);
+        Assert.Equal(offsets.Order(), offsets);
     }
 
     [Fact]
-    public async Task A_Failure_On_One_Key_Should_Not_Commit_The_Page()
+    public async Task A_Failure_On_One_Key_Should_Not_Commit_Past_It()
     {
         // arrange - the subscriber refuses the events of key 'a' for good
         await using var context = await BrokerTestContext.CreateAsync(new(async (request, _, _) => new HttpResponseMessage(await ReadSubjectAsync(request) == "a" ? HttpStatusCode.BadRequest : HttpStatusCode.OK)),
@@ -194,8 +196,74 @@ public class SubscriptionHandlerPumpTests
         await WaitUntilAsync(() => context.Patches.Touched("/status/stream/fault"), "the subscription is faulted");
         await Task.Delay(200);
 
-        // assert - the page is redelivered once the subscription is resumed: the offset must not move past the event that faulted it
-        Assert.Empty(context.Patches.OffsetsWrittenTo());
+        // assert - the event that faulted the subscription is redelivered once it is resumed: the offset must not move past it
+        Assert.All(context.Patches.OffsetsWrittenTo(), offset => Assert.True(offset <= 1, $"Expected the offset not to move past the event that faulted the subscription, got {offset}"));
+    }
+
+    [Fact]
+    public async Task A_Key_Whose_Delivery_Is_Held_Should_Not_Hold_Back_The_Other_Keys()
+    {
+        // arrange - the first event, of key 'a', is held until the others have all been delivered. At most 4 events are in flight: the 20 events of key 'b' take
+        // several reads, which a page based delivery would only make once the first one has been delivered
+        var recorder = new Recorder();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var context = await BrokerTestContext.CreateAsync(new(async (request, _, cancellationToken) =>
+        {
+            if (await ReadSubjectAsync(request) == "a") await release.Task.WaitAsync(cancellationToken);
+            return await recorder.RecordAsync(request);
+        }), waitForStreamInitialization: false, configureEventStore: s => s.SeedWithSubjects(["a", .. Enumerable.Repeat("b", 20)]), configureSubscription: s =>
+        {
+            s.Spec.Stream = new() { Offset = 0 };
+            s.Spec.Subscriber.Ordering = new() { Key = CloudEventAttributes.Subject, MaxInFlight = 4 };
+        });
+
+        // act
+        await WaitUntilAsync(() => recorder.Ids.Count >= 20, "every event of key 'b' is delivered");
+        await Task.Delay(100);
+        var committedWhileHeld = context.Patches.OffsetsWrittenTo();
+        var ids = IdsOf(context);
+        release.SetResult();
+        await WaitUntilAsync(() => context.Patches.OffsetsWrittenTo().Contains(21ul), "every event is committed");
+
+        // assert - the offset waits for the event of key 'a', which is delivered last
+        Assert.Equal(ids[1..], recorder.Ids.Take(20));
+        Assert.Equal(ids[0], recorder.Ids.Last());
+        Assert.Empty(committedWhileHeld);
+    }
+
+    [Fact]
+    public async Task No_More_Events_Than_Allowed_Should_Be_In_Flight()
+    {
+        // arrange - every event has its own key, and is held: concurrency is bounded by the amount of events in flight, rather than by the amount of keys
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var concurrent = 0;
+        var peak = 0;
+        await using var context = await BrokerTestContext.CreateAsync(new(async (request, _, cancellationToken) =>
+        {
+            var current = Interlocked.Increment(ref concurrent);
+            lock (release) peak = Math.Max(peak, current);
+            try { await release.Task.WaitAsync(cancellationToken); }
+            finally { Interlocked.Decrement(ref concurrent); }
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }), waitForStreamInitialization: false, configureEventStore: s => s.SeedWithSubjects([.. Enumerable.Range(0, 10).Select(i => $"key{i}")]), configureSubscription: s =>
+        {
+            s.Spec.Stream = new() { Offset = 0 };
+            s.Spec.Subscriber.Ordering = new() { Key = CloudEventAttributes.Subject, MaxConcurrency = 10, MaxInFlight = 3 };
+        });
+
+        // act
+        await WaitUntilAsync(() => Volatile.Read(ref concurrent) == 3, "the events in flight are being delivered");
+        await Task.Delay(200);
+        var observed = context.Metrics.OrderedDelivery?.Invoke();
+        release.SetResult();
+        await WaitUntilAsync(() => context.Patches.OffsetsWrittenTo().Contains(10ul), "every event is committed");
+
+        // assert
+        Assert.Equal(3, peak);
+        Assert.NotNull(observed);
+        Assert.Equal(3, observed.Value.InFlight);
+        Assert.Equal(3, observed.Value.ActiveKeys);
+        Assert.NotNull(observed.Value.OldestAge);
     }
 
     [Fact]

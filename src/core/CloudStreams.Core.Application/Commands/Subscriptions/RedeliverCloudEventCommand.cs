@@ -12,6 +12,7 @@
 // limitations under the License.
 
 using CloudStreams.Core.Application.Services;
+using CloudStreams.Core.Transports.Authentication;
 using FluentValidation;
 using Neuroglia.Data.Expressions.Services;
 using Neuroglia.Data.Infrastructure.EventSourcing;
@@ -92,7 +93,9 @@ public class RedeliverCloudEventCommandHandler(IResourceRepository resources, IC
         try
         {
             e = await pipeline.MutateAsync(subscription, e, timeout.Token).ConfigureAwait(false);
-            KeyValuePair<string, string>[] headers = [new(CloudStreamsHeaders.Subscription, subscription.GetName()), new(CloudStreamsHeaders.Offset, record.Sequence.ToString(CultureInfo.InvariantCulture))];
+            // an explicit redelivery is a new message, which subscribers that tell duplicates apart must not drop
+            KeyValuePair<string, string>[] headers = [new(CloudStreamsHeaders.Subscription, subscription.GetName()), new(CloudStreamsHeaders.Offset, record.Sequence.ToString(CultureInfo.InvariantCulture)),
+                new(WebhookSignature.IdHeader, $"{WebhookSignature.GetMessageId(subscription.GetNamespace(), subscription.GetName(), record.Sequence)}/redelivered/{Guid.NewGuid():N}")];
             status = await delivery.SendAsync(DeliveryTarget.Of(subscription.Spec.Subscriber, subscription.GetNamespace()), e, headers, "The subscriber", timeout.Token).ConfigureAwait(false);
         }
         catch (HttpRequestException ex) when (ex.StatusCode.HasValue)

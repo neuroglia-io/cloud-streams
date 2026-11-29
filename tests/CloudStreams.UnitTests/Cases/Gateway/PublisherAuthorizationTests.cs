@@ -21,6 +21,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using Neuroglia.Mediation;
 using System.Security.Claims;
+using System.Text;
 using GatewayResource = CloudStreams.Core.Resources.Gateway;
 
 namespace CloudStreams.UnitTests.Cases.Gateway;
@@ -136,6 +137,82 @@ public class PublisherAuthorizationTests
         Assert.Equal(403, reader.Status);
         Assert.Equal(201, @operator.Status);
         await mediator.Received(1).ExecuteAsync(Arg.Is<ConsumeEventCommand>(c => c!.Gateway.GetNamespace() == Tenant), Arg.Any<CancellationToken>());
+    }
+
+    sealed class FixedTimeProvider(DateTimeOffset now)
+        : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    static HttpContext SignedContext(byte[] key, string id, DateTimeOffset sentAt, byte[] body)
+    {
+        var context = Context();
+        var timestamp = sentAt.ToUnixTimeSeconds();
+        context.Request.Headers[WebhookSignature.IdHeader] = id;
+        context.Request.Headers[WebhookSignature.TimestampHeader] = timestamp.ToString();
+        context.Request.Headers[WebhookSignature.SignatureHeader] = WebhookSignature.Sign([key], id, timestamp, body);
+        return context;
+    }
+
+    [Fact]
+    public async Task A_Publisher_Of_The_Gateway_Should_Be_Identified_By_The_Signature_Of_Its_Requests()
+    {
+        // arrange - the secret is read from the gateway's namespace
+        var secret = WebhookSignature.GenerateSecret();
+        var key = WebhookSignature.DecodeSecret(secret);
+        var now = DateTimeOffset.UtcNow;
+        var secrets = Substitute.For<CloudStreams.Core.Transports.Secrets.ISecretStore>();
+        secrets.GetAsync(Arg.Is<SecretReference>(r => r!.Name == "payments-webhook"), Tenant, Arg.Any<CancellationToken>()).Returns(new CloudStreams.Core.Transports.Secrets.Secret(new Dictionary<string, string>() { ["secret"] = secret }));
+        var authorizer = new PublisherAuthorizer(NullLogger<PublisherAuthorizer>.Instance, Ingestion(), Substitute.For<ICredentialResolver>(), secrets, new FixedTimeProvider(now));
+        var gateway = Gateway(new IngestionPublisher() { Name = "payments", Signature = new() { Use = new("payments-webhook") } });
+        var body = "{\"id\":\"1\"}"u8.ToArray();
+        var reads = 0;
+        Func<CancellationToken, Task<byte[]?>> Read(byte[] content) => _ => { reads++; return Task.FromResult<byte[]?>(content); };
+
+        // act
+        var signed = await authorizer.AuthorizeAsync(SignedContext(key, "msg_1", now, body), gateway, Read(body));
+        var tampered = await authorizer.AuthorizeAsync(SignedContext(key, "msg_2", now, body), gateway, Read("{\"id\":\"2\"}"u8.ToArray()));
+        var stale = await authorizer.AuthorizeAsync(SignedContext(key, "msg_3", now.AddMinutes(-10), body), gateway, Read(body));
+        var otherKey = await authorizer.AuthorizeAsync(SignedContext(WebhookSignature.DecodeSecret(WebhookSignature.GenerateSecret()), "msg_4", now, body), gateway, Read(body));
+        reads = 0;
+        var unsigned = await authorizer.AuthorizeAsync(Context(), gateway, Read(body));
+
+        // assert - the body of a request that is not signed is not read
+        Assert.Equal(200, signed.Status);
+        Assert.Equal("payments", signed.Publisher);
+        Assert.Equal(403, tampered.Status);
+        Assert.Equal(403, stale.Status);
+        Assert.Equal(403, otherKey.Status);
+        Assert.Equal(401, unsigned.Status);
+        Assert.Equal(0, reads);
+    }
+
+
+    [Fact]
+    public async Task A_Signed_Request_Should_Be_Published_With_The_Body_The_Authorizer_Verified()
+    {
+        // arrange - the gateway reads the body once, to verify its signature, and ingests the cloud event it holds
+        var secret = WebhookSignature.GenerateSecret();
+        var secrets = Substitute.For<CloudStreams.Core.Transports.Secrets.ISecretStore>();
+        secrets.GetAsync(Arg.Any<SecretReference>(), Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(new CloudStreams.Core.Transports.Secrets.Secret(new Dictionary<string, string>() { ["secret"] = secret }));
+        var authorizer = new PublisherAuthorizer(NullLogger<PublisherAuthorizer>.Instance, Ingestion(), Substitute.For<ICredentialResolver>(), secrets);
+        var configuration = Substitute.For<IGatewayConfiguration>();
+        configuration.Gateway.Returns(Gateway(new IngestionPublisher() { Name = "payments", Signature = new() { Use = new("payments-webhook") } }));
+        var mediator = Substitute.For<IMediator>();
+        mediator.ExecuteAsync(Arg.Any<ConsumeEventCommand>(), Arg.Any<CancellationToken>()).Returns(new OperationResult(201));
+        var body = Encoding.UTF8.GetBytes("{\"specversion\":\"1.0\",\"id\":\"1\",\"source\":\"https://payments.example.com\",\"type\":\"payment.captured\"}");
+        var context = SignedContext(WebhookSignature.DecodeSecret(secret), "msg_1", DateTimeOffset.UtcNow, body);
+        context.Request.ContentType = "application/cloudevents+json";
+        context.Request.Body = new MemoryStream(body);
+        var controller = new CloudStreams.Gateway.Controllers.EventsController(mediator, configuration, authorizer, Neuroglia.Serialization.Json.JsonSerializer.Default) { ControllerContext = new() { HttpContext = context } };
+
+        // act
+        var result = await controller.PublishCloudEvent();
+
+        // assert
+        Assert.IsType<Microsoft.AspNetCore.Mvc.NoContentResult>(result);
+        await mediator.Received(1).ExecuteAsync(Arg.Is<ConsumeEventCommand>(c => c!.Publisher == "payments" && c.CloudEvent.Id == "1"), Arg.Any<CancellationToken>());
     }
 
 }

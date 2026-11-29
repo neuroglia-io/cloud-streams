@@ -23,6 +23,10 @@ else
 {
     <span class="badge text-bg-light border ms-1" title="@($"Authenticated with {scheme}{(Endpoint.Authentication.Policy?.Use is { } secret ? $", read from the secret '{secret}'" : string.Empty)}")"><i class="bi bi-key" aria-hidden="true"></i> @scheme</span>
 }
+@if (Sink == null && Endpoint?.Signing is { } signing)
+{
+    <span class="badge text-bg-light border ms-1" title="@($"Deliveries are signed, following the Standard Webhooks specification{(signing.Use is { } secret ? $", with the secret '{secret}'" : string.Empty)}")"><i class="bi bi-patch-check" aria-hidden="true"></i> signed</span>
+}
 
 @code {
 

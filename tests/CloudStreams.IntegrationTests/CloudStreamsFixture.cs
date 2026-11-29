@@ -60,6 +60,16 @@ public sealed class CloudStreamsFixture
     const string RabbitMqUser = "cloud-streams";
     const string RabbitMqPassword = "e2e-secret";
 
+    /// <summary>
+    /// Gets the name of the secret that holds the signing secret of signed deliveries, which the gateway and the broker read from their environment
+    /// </summary>
+    public const string SigningSecretName = "signing";
+
+    /// <summary>
+    /// Gets the signing secret of signed deliveries: the example of the Standard Webhooks specification, which is only fit for tests
+    /// </summary>
+    public const string SigningSecret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
+
     readonly RedisContainer _redis = new RedisBuilder(RedisImage).Build();
     readonly IContainer _kurrentDB = new ContainerBuilder(KurrentDBImage)
         .WithEnvironment("KURRENTDB_INSECURE", "true")
@@ -184,6 +194,7 @@ public sealed class CloudStreamsFixture
             // secrets are read from the environment, and from Vault (see #218)
             [$"CLOUDSTREAMS_SECRETS__{RabbitMqSecret.ToUpperInvariant()}__USERNAME"] = RabbitMqUser,
             [$"CLOUDSTREAMS_SECRETS__{RabbitMqSecret.ToUpperInvariant()}__PASSWORD"] = RabbitMqPassword,
+            [$"CLOUDSTREAMS_SECRETS__{SigningSecretName.ToUpperInvariant()}__SECRET"] = SigningSecret,
             ["CloudStreams__Secrets__Providers__0"] = "env",
             ["CloudStreams__Secrets__Providers__1"] = "vault",
             ["CloudStreams__Secrets__Vault__Address"] = this.VaultUri.ToString(),

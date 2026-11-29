@@ -69,8 +69,11 @@
                             <FormField Id="@FieldId("ordering-key")" Label="Keep in order the events of the same" Required="true" Help="A context attribute, e.g. subject: events with the same value are delivered in order." Error="@ErrorOf("ordering-key")" CssClass="col-sm-6">
                                 <input id="@FieldId("ordering-key")" type="text" class="form-control form-control-sm @Invalid("ordering-key")" list="@FieldId("attributes-list")" @bind="Model.Spec.Subscriber.Ordering.Key" aria-describedby="@FormField.DescribedBy(FieldId("ordering-key"))" />
                             </FormField>
-                            <FormField Id="@FieldId("concurrency")" Label="Deliveries at once" Help="@($"{SubscriberOrderingConfiguration.DefaultMaxConcurrency} by default.")" Error="@ErrorOf("concurrency")" CssClass="col-sm-6">
+                            <FormField Id="@FieldId("concurrency")" Label="Deliveries at once" Help="@($"{SubscriberOrderingConfiguration.DefaultMaxConcurrency} by default.")" Error="@ErrorOf("concurrency")" CssClass="col-sm-3">
                                 <input id="@FieldId("concurrency")" type="number" min="1" class="form-control form-control-sm" placeholder="@SubscriberOrderingConfiguration.DefaultMaxConcurrency" @bind="Model.Spec.Subscriber.Ordering.MaxConcurrency" aria-describedby="@FormField.DescribedBy(FieldId("concurrency"))" />
+                            </FormField>
+                            <FormField Id="@FieldId("in-flight")" Label="Events ahead" Help="@($"How far keys may get ahead of the oldest event not delivered yet. {SubscriberOrderingConfiguration.DefaultMaxInFlight} by default.")" Error="@ErrorOf("in-flight")" CssClass="col-sm-3">
+                                <input id="@FieldId("in-flight")" type="number" min="1" class="form-control form-control-sm" placeholder="@SubscriberOrderingConfiguration.DefaultMaxInFlight" @bind="Model.Spec.Subscriber.Ordering.MaxInFlight" aria-describedby="@FormField.DescribedBy(FieldId("in-flight"))" />
                             </FormField>
                         </div>
                     }
@@ -317,6 +320,7 @@
                 if (spec.Subscriber.Batch is { MaxSize: < 1 }) errors["batch-size"] = "Enter at least 1";
                 if (spec.Subscriber.Ordering != null && !Regex.IsMatch(spec.Subscriber.Ordering.Key ?? string.Empty, "^[a-z0-9]+$")) errors["ordering-key"] = "Enter the name of a context attribute, made of lower-case letters and digits, e.g. subject";
                 if (spec.Subscriber.Ordering?.MaxConcurrency is < 1) errors["concurrency"] = "Enter at least 1";
+                if (spec.Subscriber.Ordering?.MaxInFlight is < 1) errors["in-flight"] = "Enter at least 1";
                 break;
             case 1:
                 if (spec.Partition != null && string.IsNullOrWhiteSpace(spec.Partition.Id)) errors["partition"] = "Enter or pick the id of the partition";
