@@ -91,7 +91,7 @@
     <section class="card mb-3" aria-labelledby="ingestion-title">
         <div class="card-header d-flex flex-wrap align-items-baseline gap-2">
             <h2 id="ingestion-title" class="h6 mb-0"><i class="bi bi-box-arrow-in-right me-1" aria-hidden="true"></i>Ingestion</h2>
-            <span class="small text-secondary text-break">@trace.Event.Type from @trace.Event.Source</span>
+            <span class="small text-secondary text-break">@trace.Event.Type from @trace.Event.Source?.OriginalString</span>
         </div>
         <div class="card-body">
             <dl class="row small mb-0">

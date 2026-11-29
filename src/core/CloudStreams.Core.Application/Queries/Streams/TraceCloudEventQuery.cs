@@ -101,6 +101,22 @@ public class TraceCloudEventQueryHandler(ICloudEventStore eventStore, IResourceR
 
     const ulong PageSize = 100;
 
+    /// <summary>
+    /// Gets the order in which subscriptions are listed by their outcome: those that need attention first, those the cloud event doesn't concern last
+    /// </summary>
+    public static readonly CloudEventDeliveryOutcome[] OutcomeOrder =
+    [
+        CloudEventDeliveryOutcome.Faulted,
+        CloudEventDeliveryOutcome.DeadLettered,
+        CloudEventDeliveryOutcome.AwaitingAcknowledgement,
+        CloudEventDeliveryOutcome.Pending,
+        CloudEventDeliveryOutcome.Unknown,
+        CloudEventDeliveryOutcome.Delivered,
+        CloudEventDeliveryOutcome.NotSubscribed,
+        CloudEventDeliveryOutcome.FilteredOut,
+        CloudEventDeliveryOutcome.NotSelected
+    ];
+
     /// <inheritdoc/>
     public virtual async Task<IOperationResult<CloudEventTrace>> HandleAsync(TraceCloudEventQuery query, CancellationToken cancellationToken)
     {
@@ -139,7 +155,7 @@ public class TraceCloudEventQueryHandler(ICloudEventStore eventStore, IResourceR
             }
             trace.Subscriptions.Add(await this.TraceAsync(subscription, record, offset, pipeline, query, cancellationToken).ConfigureAwait(false));
         }
-        trace.Subscriptions = [.. trace.Subscriptions.OrderBy(s => s.Outcome).ThenBy(s => s.Name, StringComparer.Ordinal)];
+        trace.Subscriptions = [.. trace.Subscriptions.OrderBy(s => Array.IndexOf(OutcomeOrder, s.Outcome)).ThenBy(s => s.Name, StringComparer.Ordinal)];
         return new OperationResult<CloudEventTrace>((int)HttpStatusCode.OK, trace);
     }
 
