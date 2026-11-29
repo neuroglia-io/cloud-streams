@@ -68,15 +68,20 @@ public sealed class TestSubscriber
         this._app.MapPost("/{name}", async (string name, HttpContext context) =>
         {
             if (!this._endpoints.TryGetValue(name, out var endpoint)) return Results.NotFound();
-            using var document = await JsonDocument.ParseAsync(context.Request.Body);
+            // the body is kept as received, so that tests can verify its signature
+            using var buffer = new MemoryStream();
+            await context.Request.Body.CopyToAsync(buffer);
+            var body = buffer.ToArray();
+            using var document = JsonDocument.Parse(body);
             var offset = context.Request.Headers["cloudstreams-offset"].ToString();
             var ackToken = context.Request.Headers["cloudstreams-ack-token"].ToString();
             var authorization = context.Request.Headers.Authorization.ToString();
+            var webhook = new Webhook(context.Request.Headers["webhook-id"].ToString(), context.Request.Headers["webhook-timestamp"].ToString(), context.Request.Headers["webhook-signature"].ToString(), body);
             // a batch is recorded as one delivery per cloud event, and refused if any of them is (see #212)
             var batch = document.RootElement.ValueKind == JsonValueKind.Array;
             var deliveries = batch
-                ? [.. document.RootElement.EnumerateArray().Select(e => new Delivery(e.GetProperty("id").GetString()!, offset, ackToken, e.Clone(), true, authorization))]
-                : new[] { new Delivery(document.RootElement.GetProperty("id").GetString()!, offset, ackToken, document.RootElement.Clone(), false, authorization) };
+                ? [.. document.RootElement.EnumerateArray().Select(e => new Delivery(e.GetProperty("id").GetString()!, offset, ackToken, e.Clone(), true, authorization, webhook))]
+                : new[] { new Delivery(document.RootElement.GetProperty("id").GetString()!, offset, ackToken, document.RootElement.Clone(), false, authorization, webhook) };
             var statuses = deliveries.Select(endpoint.Respond).ToList();
             var status = statuses.FirstOrDefault(s => s is < 200 or >= 300, statuses[^1]);
             foreach (var delivery in deliveries) endpoint.Record(delivery);
@@ -122,7 +127,17 @@ public sealed class TestSubscriber
     /// <param name="Event">The delivered event</param>
     /// <param name="Batched">A boolean indicating whether or not the event has been delivered as part of a batch, whose offset is the one of its first event</param>
     /// <param name="Authorization">The value of the Authorization header of the delivery, if any</param>
-    public record Delivery(string Id, string Offset, string AckToken, JsonElement Event, bool Batched = false, string? Authorization = null);
+    /// <param name="Webhook">The Standard Webhooks headers of the delivery, and the body they sign</param>
+    public record Delivery(string Id, string Offset, string AckToken, JsonElement Event, bool Batched = false, string? Authorization = null, Webhook? Webhook = null);
+
+    /// <summary>
+    /// Represents the Standard Webhooks headers of a delivery, which are empty if it does not carry them, and the body they sign
+    /// </summary>
+    /// <param name="Id">The value of the <c>webhook-id</c> header</param>
+    /// <param name="Timestamp">The value of the <c>webhook-timestamp</c> header</param>
+    /// <param name="Signature">The value of the <c>webhook-signature</c> header</param>
+    /// <param name="Body">The body of the request, as received</param>
+    public record Webhook(string Id, string Timestamp, string Signature, byte[] Body);
 
     /// <summary>
     /// Represents an endpoint of the subscriber

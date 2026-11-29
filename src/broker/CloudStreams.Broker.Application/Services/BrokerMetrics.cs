@@ -38,6 +38,7 @@ public class BrokerMetrics
     static readonly IReadOnlyList<double> AcknowledgementDurationBuckets = [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600, 1800, 3600];
 
     readonly ConcurrentDictionary<object, (string Subscription, Func<(string Stream, ulong Lag)?> Observe)> _lagSources = new();
+    readonly ConcurrentDictionary<object, (string Subscription, Func<(string Stream, int ActiveKeys, int InFlight, TimeSpan? OldestAge)> Observe)> _orderedDeliverySources = new();
     Func<int>? _handledSubscriptions;
     bool _disposed;
 
@@ -57,6 +58,37 @@ public class BrokerMetrics
         this.TotalDeadLetters = this.Meter.CreateCounter<int>($"{MetricsPrefix}dead_letters_count", "{event}", "The total amount of cloud events that could not be delivered, and have been dead-lettered");
         this.Meter.CreateObservableGauge($"{MetricsPrefix}subscription_lag", this.ObserveLags, "{event}", "The amount of records of its stream a subscription has yet to handle");
         this.Meter.CreateObservableGauge($"{MetricsPrefix}subscriptions_handled", this.ObserveHandledSubscriptions, "{subscription}", "The amount of subscriptions the broker replica handles");
+        this.Meter.CreateObservableGauge($"{MetricsPrefix}ordering_active_keys", () => this.ObserveOrderedDeliveries(o => o.ActiveKeys), "{key}", "The amount of keys that have cloud events to deliver, of a subscription that delivers in parallel");
+        this.Meter.CreateObservableGauge($"{MetricsPrefix}ordering_in_flight", () => this.ObserveOrderedDeliveries(o => o.InFlight), "{event}", "The amount of cloud events read and not handled yet, of a subscription that delivers in parallel");
+        this.Meter.CreateObservableGauge($"{MetricsPrefix}ordering_oldest_age", () => this.ObserveOrderedDeliveries(o => o.OldestAge?.TotalSeconds ?? 0d), "s", "How long the oldest cloud event not handled yet has been in flight, of a subscription that delivers in parallel");
+    }
+
+    /// <inheritdoc/>
+    public virtual IDisposable ObserveOrderedDelivery(string subscription, Func<(string Stream, int ActiveKeys, int InFlight, TimeSpan? OldestAge)> observe)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(subscription);
+        ArgumentNullException.ThrowIfNull(observe);
+        var key = new object();
+        this._orderedDeliverySources[key] = (subscription, observe);
+        return new Registration(() => this._orderedDeliverySources.TryRemove(key, out _));
+    }
+
+    /// <summary>
+    /// Observes a measure of every registered subscription that delivers cloud events in parallel
+    /// </summary>
+    /// <typeparam name="T">The type of the measure</typeparam>
+    /// <param name="measure">A function that gets the measure from an observation</param>
+    /// <returns>The measure of every registered subscription</returns>
+    protected virtual IEnumerable<Measurement<T>> ObserveOrderedDeliveries<T>(Func<(string Stream, int ActiveKeys, int InFlight, TimeSpan? OldestAge), T> measure)
+        where T : struct
+    {
+        foreach (var (subscription, observe) in this._orderedDeliverySources.Values)
+        {
+            (string Stream, int ActiveKeys, int InFlight, TimeSpan? OldestAge) observation;
+            try { observation = observe(); }
+            catch { continue; } // a subscription that fails to report must not prevent the others from being reported
+            yield return new(measure(observation), Tags(subscription, observation.Stream));
+        }
     }
 
     /// <inheritdoc/>

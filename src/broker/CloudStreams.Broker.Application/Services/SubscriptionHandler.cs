@@ -27,6 +27,7 @@ using CloudStreams.Broker.Application.Configuration;
 using Microsoft.Extensions.Options;
 using CloudStreams.Broker.Application.Services.Delivery;
 using CloudStreams.Core.Application.Services;
+using CloudStreams.Core.Transports.Authentication;
 
 namespace CloudStreams.Broker.Application.Services;
 
@@ -611,7 +612,18 @@ public class SubscriptionHandler
     /// <param name="retryOnError">A boolean indicating whether or not to retry when the subscriber is unavailable</param>
     /// <param name="catchUpWhenAvailable">A boolean indicating whether or not to catch up missed events when the subscriber becomes available</param>
     /// <returns>A boolean indicating whether or not the <see cref="CloudEventRecord"/> has been handled, which is to say delivered or filtered out. False if its delivery failed for good</returns>
-    protected virtual async Task<bool> DispatchAsync(CloudEventRecord e, bool retryOnError, bool catchUpWhenAvailable)
+    protected virtual Task<bool> DispatchAsync(CloudEventRecord e, bool retryOnError, bool catchUpWhenAvailable) => this.DispatchAsync(e, retryOnError, catchUpWhenAvailable, true);
+
+    /// <summary>
+    /// Dispatches the specified <see cref="CloudEventRecord"/> to the configured subscriber
+    /// </summary>
+    /// <param name="e">The <see cref="CloudEventRecord"/> to dispatch</param>
+    /// <param name="retryOnError">A boolean indicating whether or not to retry when the subscriber is unavailable</param>
+    /// <param name="catchUpWhenAvailable">A boolean indicating whether or not to catch up missed events when the subscriber becomes available</param>
+    /// <param name="reportHandled">A boolean indicating whether or not to record that the record has been handled, once it has. Records delivered in parallel are not:
+    /// the oldest of them that has not been handled yet is the position of the subscription</param>
+    /// <returns>A boolean indicating whether or not the <see cref="CloudEventRecord"/> has been handled, which is to say delivered or filtered out. False if its delivery failed for good</returns>
+    protected virtual async Task<bool> DispatchAsync(CloudEventRecord e, bool retryOnError, bool catchUpWhenAvailable, bool reportHandled)
     {
         using var activity = CloudStreamsDefaults.Telemetry.ActivitySource.StartActivity("SubscriptionHandler.DispatchRecord");
         activity?.SetTag("subscription", this.Subscription.GetQualifiedName());
@@ -626,14 +638,14 @@ public class SubscriptionHandler
         ArgumentNullException.ThrowIfNull(e);
         if (!await this.FiltersAsync(e).ConfigureAwait(false))
         {
-            this.OnRecordHandled(e.Sequence);
+            if (reportHandled) this.OnRecordHandled(e.Sequence);
             return true;
         }
         // mutations are applied by every delivery attempt, so that a webhook based mutation is bound by the dispatch timeout and goes through the retry policy
         var cloudEvent = e.ToCloudEvent(this.Broker.Resource.Spec.Dispatch?.Sequencing);
         var handled = await this.DispatchAsync(cloudEvent, e.Sequence, retryOnError, catchUpWhenAvailable).ConfigureAwait(false);
         // a subscription that does not track an offset drops an event that could not be delivered, and moves on
-        if (handled || this.Subscription.Spec.Stream == null) this.OnRecordHandled(e.Sequence);
+        if (reportHandled && (handled || this.Subscription.Spec.Stream == null)) this.OnRecordHandled(e.Sequence);
         return handled;
     }
 
@@ -700,7 +712,8 @@ public class SubscriptionHandler
             var headers = new List<KeyValuePair<string, string>>()
             {
                 new(CloudStreamsHeaders.Subscription, this.Subscription.GetName()),
-                new(CloudStreamsHeaders.Offset, offset.ToString(CultureInfo.InvariantCulture))
+                new(CloudStreamsHeaders.Offset, offset.ToString(CultureInfo.InvariantCulture)),
+                new(WebhookSignature.IdHeader, WebhookSignature.GetMessageId(this.Namespace, this.Subscription.GetName(), offset))
             };
             if (ackToken != null)
             {
@@ -915,7 +928,8 @@ public class SubscriptionHandler
                 [
                     new(CloudStreamsHeaders.Subscription, this.Subscription.GetName()),
                     new(CloudStreamsHeaders.Offset, deadLetter.EventOffset.ToString(CultureInfo.InvariantCulture)),
-                    new(CloudStreamsHeaders.DeadLetterReason, Uri.EscapeDataString(reason))
+                    new(CloudStreamsHeaders.DeadLetterReason, Uri.EscapeDataString(reason)),
+                    new(WebhookSignature.IdHeader, $"{WebhookSignature.GetMessageId(this.Namespace, this.Subscription.GetName(), deadLetter.EventOffset)}/dead-letter")
                 ];
                 await this.Client.SendAsync(target, deadLetter.Event, headers, "The dead-letter service", timeoutCancellationTokenSource.Token).ConfigureAwait(false);
                 return;
@@ -1140,6 +1154,11 @@ public class SubscriptionHandler
             if (this.CommittedOffset.HasValue && this.CommittedOffsetGeneration == this.Subscription.Metadata.Generation && (long)this.CommittedOffset.Value > position) position = (long)this.CommittedOffset.Value;
             // as with catch-up, the end of the stream is the position after the last record dealt with, or the stream's current length (see #155)
             if (position == StreamPosition.EndOfStream) lock (this._syncLock) position = (long)(this._nextOffset ?? this._startOffset ?? this.StreamOffset ?? 0);
+            if (this.Subscription.Spec.Subscriber.Ordering != null)
+            {
+                await this.PumpInParallelAsync(position, streamInitializationToken, streamInitializationSessionId).ConfigureAwait(false);
+                return;
+            }
             while (!streamInitializationToken.IsCancellationRequested && this.IsStreamInitializationSessionCurrent(streamInitializationSessionId))
             {
                 var available = (long)(this.StreamOffset ?? 0) - position;
@@ -1169,9 +1188,7 @@ public class SubscriptionHandler
                     continue;
                 }
                 this.WarnIfExpired(position, page[0].Sequence);
-                var handled = batch != null
-                    ? await this.DeliverBatchAsync(page, streamInitializationToken).ConfigureAwait(false)
-                    : await this.DeliverInParallelAsync(page, streamInitializationToken).ConfigureAwait(false);
+                var handled = await this.DeliverBatchAsync(page, streamInitializationToken).ConfigureAwait(false);
                 if (!handled || streamInitializationToken.IsCancellationRequested || !this.IsStreamInitializationSessionCurrent(streamInitializationSessionId)) return;
                 var last = page[^1].Sequence;
                 if (this.Subscription.Spec.Stream != null) await this.CommitDeliveredOffsetAsync(last + 1).ConfigureAwait(false);
@@ -1266,7 +1283,8 @@ public class SubscriptionHandler
             KeyValuePair<string, string>[] headers =
             [
                 new(CloudStreamsHeaders.Subscription, this.Subscription.GetName()),
-                new(CloudStreamsHeaders.Offset, records[0].Sequence.ToString(CultureInfo.InvariantCulture))
+                new(CloudStreamsHeaders.Offset, records[0].Sequence.ToString(CultureInfo.InvariantCulture)),
+                new(WebhookSignature.IdHeader, WebhookSignature.GetMessageId(this.Namespace, this.Subscription.GetName(), records[0].Sequence, records[^1].Sequence))
             ];
             await this.Client.SendBatchAsync(DeliveryTarget.Of(this.Subscription.Spec.Subscriber, this.Subscription.GetNamespace()), events, headers, "The server", timeoutCancellationTokenSource.Token).ConfigureAwait(false);
             outcome = DeliveryOutcome.Delivered;
@@ -1285,35 +1303,93 @@ public class SubscriptionHandler
     }
 
     /// <summary>
-    /// Delivers the records of the specified page in parallel: records that share the same key are delivered one at a time, in the order of the stream, while records
-    /// of different keys are delivered concurrently
+    /// Delivers the records of the stream in parallel, in order per key, from the specified position, until delivery stops
     /// </summary>
-    /// <param name="page">The page of records to deliver</param>
-    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
-    /// <returns>A boolean indicating whether or not every record of the page has been handled, which is to say delivered, dead-lettered or filtered out</returns>
-    protected virtual async Task<bool> DeliverInParallelAsync(IReadOnlyList<CloudEventRecord> page, CancellationToken cancellationToken)
+    /// <param name="position">The offset of the first record to deliver</param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/>, which is cancelled when the stream is initialized again</param>
+    /// <param name="streamInitializationSessionId">The id of the stream initialization session the pump belongs to</param>
+    /// <returns>A new awaitable <see cref="Task"/></returns>
+    /// <remarks>
+    /// <para>
+    /// Records are read ahead and scheduled on the lane of their key, rather than a page at a time: a key whose delivery is being retried only holds back its own
+    /// records, while the other keys keep being delivered, up to <c>maxInFlight</c> records ahead of the oldest record not handled yet.
+    /// </para>
+    /// <para>
+    /// The committed offset is that of the oldest record not handled yet, which never moves past a record that has not been, whatever the order records have been
+    /// handled in. A broker that stops redelivers the records that follow it: delivery remains at-least-once
+    /// </para>
+    /// </remarks>
+    protected virtual async Task PumpInParallelAsync(long position, CancellationToken cancellationToken, long streamInitializationSessionId)
     {
-        ArgumentNullException.ThrowIfNull(page);
         var ordering = this.Subscription.Spec.Subscriber.Ordering ?? throw new InvalidOperationException($"The subscription '{this.Subscription.GetQualifiedName()}' does not deliver cloud events in parallel");
-        using var concurrency = new SemaphoreSlim(Math.Max(1, ordering.MaxConcurrency ?? SubscriberOrderingConfiguration.DefaultMaxConcurrency));
-        // grouping preserves the order of the records of each key
-        var keys = page.GroupBy(r => r.Metadata.ContextAttributes.TryGetValue(ordering.Key, out var key) ? key?.ToString() ?? string.Empty : string.Empty);
-        var results = await Task.WhenAll(keys.Select(async records =>
+        var maxInFlight = Math.Max(1, ordering.MaxInFlight ?? SubscriberOrderingConfiguration.DefaultMaxInFlight);
+        var pageSize = Math.Max(1, Math.Min(this.Options.CatchUp.GetPageSize(), maxInFlight));
+        var tracksOffset = this.Subscription.Spec.Stream != null;
+        // a subscription that does not track an offset drops a record that could not be delivered, and moves on
+        var scheduler = new KeyedDeliveryScheduler<CloudEventRecord>(ordering.MaxConcurrency ?? SubscriberOrderingConfiguration.DefaultMaxConcurrency, r => r.Sequence,
+            async r => await this.DispatchAsync(r, true, false, false).ConfigureAwait(false) || !tracksOffset, this.SignalPump);
+        using var registration = this.Metrics.ObserveOrderedDelivery(this.Subscription.GetQualifiedName(), () => (this.GetStreamName(), scheduler.ActiveKeys, scheduler.InFlight, scheduler.OldestAge));
+        var committed = (ulong)position;
+        var committedAt = Stopwatch.GetTimestamp();
+        bool IsCurrent() => !cancellationToken.IsCancellationRequested && this.IsStreamInitializationSessionCurrent(streamInitializationSessionId);
+        async Task CommitAsync(bool force)
         {
-            await concurrency.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
+            var watermark = scheduler.Watermark ?? (ulong)position;
+            if (watermark <= committed) return;
+            // commits are coalesced: once a page of records has been handled, once nothing is in flight anymore, or at least every second
+            if (!force && scheduler.InFlight > 0 && watermark - committed < (ulong)pageSize && Stopwatch.GetElapsedTime(committedAt) < OrderedDeliveryCommitInterval) return;
+            if (tracksOffset) await this.CommitDeliveredOffsetAsync(watermark).ConfigureAwait(false);
+            this.OnRecordHandled(watermark - 1);
+            committed = watermark;
+            committedAt = Stopwatch.GetTimestamp();
+        }
+        try
+        {
+            while (IsCurrent() && !scheduler.Stopped)
             {
-                foreach (var record in records)
+                var available = (long)(this.StreamOffset ?? 0) - position;
+                var capacity = maxInFlight - scheduler.InFlight;
+                if (available > 0 && capacity > 0)
                 {
-                    if (cancellationToken.IsCancellationRequested) return false;
-                    if (!await this.DispatchAsync(record, true, false).ConfigureAwait(false) && this.Subscription.Spec.Stream != null) return false;
+                    var page = await this.ReadPageAsync(position, Math.Min(pageSize, capacity), cancellationToken).ConfigureAwait(false);
+                    if (page.Count == 0)
+                    {
+                        await Task.Delay(StreamPageReader.UnreadableRecordDelay, cancellationToken).ConfigureAwait(false);
+                        continue;
+                    }
+                    this.WarnIfExpired(position, page[0].Sequence);
+                    foreach (var record in page) if (!scheduler.Schedule(GetOrderingKey(record, ordering.Key), record)) break;
+                    position = (long)page[^1].Sequence + 1;
+                    continue;
                 }
-                return true;
+                await CommitAsync(false).ConfigureAwait(false);
+                // lanes signal the pump whenever they make progress, as live records do whenever there is more to read
+                if (committed < (scheduler.Watermark ?? (ulong)position)) await this._pumpSignal.WaitAsync(OrderedDeliveryCommitInterval, cancellationToken).ConfigureAwait(false);
+                else await this._pumpSignal.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
-            finally { concurrency.Release(); }
-        })).ConfigureAwait(false);
-        return results.All(handled => handled);
+        }
+        finally
+        {
+            await scheduler.StopAsync().ConfigureAwait(false);
+        }
+        // the records before the oldest one not handled yet have been, whether delivery stopped because one could not be or not. A session that is no longer current
+        // must not commit, since the subscription may have been replayed in the meantime
+        if (IsCurrent()) await CommitAsync(true).ConfigureAwait(false);
+        if (scheduler.Error != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(scheduler.Error);
     }
+
+    /// <summary>
+    /// Gets the maximum amount of time between two commits of the offset of a subscription that delivers cloud events in parallel, while it makes progress
+    /// </summary>
+    protected static readonly TimeSpan OrderedDeliveryCommitInterval = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// Gets the key the specified record is ordered by
+    /// </summary>
+    /// <param name="record">The record to get the key of</param>
+    /// <param name="attribute">The name of the context attribute whose value is the key</param>
+    /// <returns>The key of the record. Records that do not define the attribute share the empty key</returns>
+    static string GetOrderingKey(CloudEventRecord record, string attribute) => record.Metadata.ContextAttributes.TryGetValue(attribute, out var key) ? key?.ToString() ?? string.Empty : string.Empty;
 
     /// <summary>
     /// Reads a page of the records the subscription reads from

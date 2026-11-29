@@ -172,6 +172,10 @@ spec:
                         type: integer
                         minimum: 1
                         description: The maximum amount of keys whose cloud events are delivered concurrently. Defaults to 8
+                      maxInFlight:
+                        type: integer
+                        minimum: 1
+                        description: The maximum amount of cloud events read and not handled yet, which bounds how far the keys being delivered get ahead of the oldest cloud event not delivered yet. Defaults to 1000
                     required: [key]
                   sink:
                     type: string

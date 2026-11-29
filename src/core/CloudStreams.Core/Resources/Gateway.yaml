@@ -380,6 +380,10 @@ spec:
                             type: object
                             description: The API key that identifies the publisher, preferably read from a secret of the gateway's namespace with 'use'
                             x-kubernetes-preserve-unknown-fields: true
+                          signature:
+                            type: object
+                            description: The secret the requests of the publisher are signed with, following the Standard Webhooks specification, preferably read from a secret of the gateway's namespace with 'use'
+                            x-kubernetes-preserve-unknown-fields: true
                           subject:
                             type: string
                             description: The subject ('sub' claim) of the bearer tokens that identify the publisher

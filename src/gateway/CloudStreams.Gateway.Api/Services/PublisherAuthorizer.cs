@@ -16,6 +16,7 @@ using CloudStreams.Core.Api.Configuration;
 using CloudStreams.Core.Api.Services;
 using CloudStreams.Core.Resources;
 using CloudStreams.Core.Transports.Authentication;
+using CloudStreams.Core.Transports.Secrets;
 using Neuroglia.Data.Infrastructure.ResourceOriented;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -51,9 +52,10 @@ public interface IPublisherAuthorizer
     /// </summary>
     /// <param name="httpContext">The <see cref="HttpContext"/> of the request, whose user the cluster's ingestion authentication has authenticated, if it could</param>
     /// <param name="gateway">The gateway the request publishes to</param>
+    /// <param name="readBody">A function that reads the request's body, if publishers may be identified by its signature, which returns null if the body is too large</param>
     /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
     /// <returns>A new <see cref="PublisherAuthorization"/></returns>
-    Task<PublisherAuthorization> AuthorizeAsync(HttpContext httpContext, Core.Resources.Gateway gateway, CancellationToken cancellationToken = default);
+    Task<PublisherAuthorization> AuthorizeAsync(HttpContext httpContext, Core.Resources.Gateway gateway, Func<CancellationToken, Task<byte[]?>>? readBody = null, CancellationToken cancellationToken = default);
 
 }
 
@@ -63,18 +65,20 @@ public interface IPublisherAuthorizer
 /// <param name="logger">The service used to perform logging</param>
 /// <param name="authenticationOptions">The options used to configure authentication</param>
 /// <param name="credentials">The service used to read the API keys of the gateways' publishers from their secrets</param>
+/// <param name="secrets">The service used to read the signing secrets of the gateways' publishers, if any</param>
+/// <param name="timeProvider">The service used to tell the time, which the timestamps of signed requests must be close to</param>
 /// <remarks>
 /// <para>
 /// A gateway that lists publishers only admits them, and the publishers the cluster's ingestion authentication allows to publish to its namespace. Its publishers are
-/// identified by an API key, read from a secret of the gateway's namespace, or by the subject and claims of a bearer token issued by the authority Cloud Streams
-/// trusts.
+/// identified by an API key, read from a secret of the gateway's namespace, by a Standard Webhooks signature made with a secret of the gateway's namespace, or by the
+/// subject and claims of a bearer token issued by the authority Cloud Streams trusts.
 /// </para>
 /// <para>
 /// A gateway that lists none admits whoever the cluster's ingestion authentication admits: anyone if it is disabled, as before namespaces existed, and otherwise the
 /// publishers allowed to publish to the gateway's namespace.
 /// </para>
 /// </remarks>
-public class PublisherAuthorizer(ILogger<PublisherAuthorizer> logger, CloudStreamsAuthenticationOptions authenticationOptions, ICredentialResolver credentials)
+public class PublisherAuthorizer(ILogger<PublisherAuthorizer> logger, CloudStreamsAuthenticationOptions authenticationOptions, ICredentialResolver credentials, ISecretStore? secrets = null, TimeProvider? timeProvider = null)
     : IPublisherAuthorizer
 {
 
@@ -84,7 +88,7 @@ public class PublisherAuthorizer(ILogger<PublisherAuthorizer> logger, CloudStrea
     public const string SubjectClaimType = "sub";
 
     /// <inheritdoc/>
-    public virtual async Task<PublisherAuthorization> AuthorizeAsync(HttpContext httpContext, Core.Resources.Gateway gateway, CancellationToken cancellationToken = default)
+    public virtual async Task<PublisherAuthorization> AuthorizeAsync(HttpContext httpContext, Core.Resources.Gateway gateway, Func<CancellationToken, Task<byte[]?>>? readBody = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
         ArgumentNullException.ThrowIfNull(gateway);
@@ -103,6 +107,14 @@ public class PublisherAuthorizer(ILogger<PublisherAuthorizer> logger, CloudStrea
                 presentedKey = true;
                 var key = await this.GetKeyAsync(gateway, publisher, cancellationToken).ConfigureAwait(false);
                 if (key != null && FixedTimeEquals(values.ToString(), key)) return Allow(publisher);
+            }
+            var signed = publishers.Where(p => p.Signature != null).ToList();
+            if (signed.Count > 0 && readBody != null && httpContext.Request.Headers.ContainsKey(WebhookSignature.SignatureHeader))
+            {
+                presentedKey = true;
+                // the body is only read for requests that are signed, by gateways whose publishers sign them
+                var body = await readBody(cancellationToken).ConfigureAwait(false);
+                if (body != null) foreach (var publisher in signed) if (await this.VerifySignatureAsync(httpContext, gateway, publisher, body, cancellationToken).ConfigureAwait(false)) return Allow(publisher);
             }
             foreach (var publisher in publishers.Where(p => p.UsesToken))
             {
@@ -139,6 +151,30 @@ public class PublisherAuthorizer(ILogger<PublisherAuthorizer> logger, CloudStrea
             logger.LogWarning("Cannot read the API key of the publisher '{publisher}' of the gateway '{gateway}': {reason}", publisher.Name, gateway.GetQualifiedName(), ex.Message);
             return null;
         }
+    }
+
+    /// <summary>
+    /// Determines whether or not the specified request has been signed by the specified publisher
+    /// </summary>
+    /// <param name="httpContext">The <see cref="HttpContext"/> of the request</param>
+    /// <param name="gateway">The gateway the request publishes to</param>
+    /// <param name="publisher">The publisher that may have signed the request</param>
+    /// <param name="body">The request's body</param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
+    /// <returns>A boolean indicating whether or not the request has been signed by the publisher, recently enough</returns>
+    protected virtual async Task<bool> VerifySignatureAsync(HttpContext httpContext, Core.Resources.Gateway gateway, IngestionPublisher publisher, byte[] body, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<byte[]> keys;
+        try { keys = await WebhookSignature.ResolveKeysAsync(secrets, publisher.Signature!, gateway.GetNamespace(), cancellationToken).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning("Cannot read the signing secret of the publisher '{publisher}' of the gateway '{gateway}': {reason}", publisher.Name, gateway.GetQualifiedName(), ex.Message);
+            return false;
+        }
+        var headers = httpContext.Request.Headers;
+        if (WebhookSignature.Verify(keys, headers[WebhookSignature.IdHeader].ToString(), headers[WebhookSignature.TimestampHeader].ToString(), headers[WebhookSignature.SignatureHeader].ToString(), body, (timeProvider ?? TimeProvider.System).GetUtcNow(), out var reason)) return true;
+        logger.LogDebug("The request is not signed by the publisher '{publisher}' of the gateway '{gateway}': {reason}", publisher.Name, gateway.GetQualifiedName(), reason);
+        return false;
     }
 
     static PublisherAuthorization Allow(IngestionPublisher publisher) => new((int)HttpStatusCode.OK, publisher.Name, publisher.Sources is { Count: > 0 } sources ? sources : null);

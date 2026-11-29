@@ -129,6 +129,24 @@ public class RecordingBrokerMetrics
         return new HandledSubscriptionsRegistration(this);
     }
 
+    /// <summary>
+    /// Gets the function that observes the subscription that delivers cloud events in parallel, if any
+    /// </summary>
+    public Func<(string Stream, int ActiveKeys, int InFlight, TimeSpan? OldestAge)>? OrderedDelivery { get; private set; }
+
+    /// <inheritdoc/>
+    public IDisposable ObserveOrderedDelivery(string subscription, Func<(string Stream, int ActiveKeys, int InFlight, TimeSpan? OldestAge)> observe)
+    {
+        this.OrderedDelivery = observe;
+        return new OrderedDeliveryRegistration(this, observe);
+    }
+
+    sealed class OrderedDeliveryRegistration(RecordingBrokerMetrics metrics, Func<(string Stream, int ActiveKeys, int InFlight, TimeSpan? OldestAge)> observe)
+        : IDisposable
+    {
+        public void Dispose() { if (metrics.OrderedDelivery == observe) metrics.OrderedDelivery = null; }
+    }
+
     sealed class HandledSubscriptionsRegistration(RecordingBrokerMetrics metrics)
         : IDisposable
     {

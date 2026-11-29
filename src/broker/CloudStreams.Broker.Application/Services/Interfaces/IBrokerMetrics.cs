@@ -94,4 +94,14 @@ public interface IBrokerMetrics
     /// <returns>A new <see cref="IDisposable"/> that stops reporting the amount of handled subscriptions once disposed of</returns>
     IDisposable ObserveHandledSubscriptions(Func<int> observe);
 
+    /// <summary>
+    /// Registers a subscription that delivers cloud events in parallel, in order per key, whose active keys, records in flight and age of the oldest record not handled
+    /// yet are reported by the ordered delivery gauges
+    /// </summary>
+    /// <param name="subscription">The qualified name of the subscription</param>
+    /// <param name="observe">A function that returns the name of the stream the subscription reads from, its amount of keys that have records to deliver, its amount of
+    /// records read and not handled yet, and how long the oldest of them has been in flight, if any</param>
+    /// <returns>A new <see cref="IDisposable"/> that stops reporting the subscription once disposed of</returns>
+    IDisposable ObserveOrderedDelivery(string subscription, Func<(string Stream, int ActiveKeys, int InFlight, TimeSpan? OldestAge)> observe);
+
 }

@@ -64,7 +64,23 @@ public class ResourceValidationTests
         { "spec.subscriber.ordering.key", s => s.Subscriber.Ordering = new() { Key = "Subject" } },
         { "spec.subscriber.ordering.maxConcurrency", s => s.Subscriber.Ordering = new() { Key = "subject", MaxConcurrency = 0 } },
         { "spec.subscriber", s => { s.Subscriber.Batch = new() { MaxSize = 10 }; s.Subscriber.Ordering = new() { Key = "subject" }; } },
+        { "spec.subscriber.ordering.maxInFlight", s => s.Subscriber.Ordering = new() { Key = "subject", MaxInFlight = 0 } },
+        { "spec.subscriber.endpoint.signing", s => s.Subscriber.Endpoint = new(new Uri("kafka://kafka:9092/orders")) { Signing = new() { Use = new("orders-webhook") } } },
+        { "spec.subscriber.endpoint.signing.secret", s => s.Subscriber.Endpoint = new(new Uri("https://subscriber.example.com/events")) { Signing = new() } },
+        { "spec.subscriber.endpoint.signing.secret", s => s.Subscriber.Endpoint = new(new Uri("https://subscriber.example.com/events")) { Signing = new() { Secret = "whsec_c2hvcnQ=" } } },
+        { "spec.subscriber.endpoint.signing.use", s => s.Subscriber.Endpoint = new(new Uri("https://subscriber.example.com/events")) { Signing = new() { Use = new("../other") } } },
+        { "spec.deadLetter.endpoint.signing.previous", s => s.DeadLetter = new() { Endpoint = new(new Uri("https://dead-letters.example.com")) { Signing = new() { Use = new("dead-letters"), Previous = "not base64!" } } } },
     };
+
+    [Fact]
+    public void A_Subscription_Whose_Endpoint_Signs_Its_Deliveries_Should_Be_Valid()
+    {
+        // act
+        var result = new SubscriptionValidator().Validate(Subscription(s => s.Subscriber.Endpoint = new(new Uri("https://subscriber.example.com/events")) { Signing = new() { Use = new("orders-webhook") } }));
+
+        // assert
+        Assert.True(result.IsValid, string.Join(", ", result.Errors));
+    }
 
     [Theory]
     [MemberData(nameof(InvalidSubscriptions))]
@@ -130,6 +146,26 @@ public class ResourceValidationTests
             }
         });
         Assert.True(new GatewayValidator().Validate(gateway).IsValid);
+    }
+
+    [Fact]
+    public void A_Publisher_Should_Be_Identified_By_Exactly_One_Of_An_Api_Key_A_Signature_Or_Its_Tokens()
+    {
+        // arrange
+        static GatewayResource Gateway(IngestionPublisher publisher) => new(new ResourceMetadata("gateway"), new GatewaySpec() { Ingestion = new() { Publishers = [publisher] } });
+        var signed = Gateway(new() { Name = "payments", Signature = new() { Use = new("payments-webhook") } });
+        var both = Gateway(new() { Name = "payments", Signature = new() { Use = new("payments-webhook") }, ApiKey = new() { Use = new("payments-key") } });
+        var invalid = Gateway(new() { Name = "payments", Signature = new() { Secret = "whsec_c2hvcnQ=" } });
+
+        // act
+        var signedResult = new GatewayValidator().Validate(signed);
+        var bothResult = new GatewayValidator().Validate(both);
+        var invalidResult = new GatewayValidator().Validate(invalid);
+
+        // assert
+        Assert.True(signedResult.IsValid, string.Join(", ", signedResult.Errors));
+        Assert.Contains(bothResult.Errors, e => e.PropertyName == "spec.ingestion.publishers[0]");
+        Assert.Contains(invalidResult.Errors, e => e.PropertyName == "spec.ingestion.publishers[0].signature.secret");
     }
 
     [Fact]

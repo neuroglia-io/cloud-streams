@@ -119,6 +119,10 @@ spec:
                             authentication:
                               type: object
                               x-kubernetes-preserve-unknown-fields: true
+                            signing:
+                              type: object
+                              description: How to sign deliveries, following the Standard Webhooks specification. A secret, and a previous one while rotating it, or the secret that holds them with 'use'
+                              x-kubernetes-preserve-unknown-fields: true
                           required: [ uri ]
                     rateLimit:
                       type: number
@@ -220,6 +224,10 @@ spec:
                           type: integer
                           minimum: 1
                           description: The maximum amount of keys whose cloud events are delivered concurrently. Defaults to 8
+                        maxInFlight:
+                          type: integer
+                          minimum: 1
+                          description: The maximum amount of cloud events read and not handled yet, which bounds how far the keys being delivered get ahead of the oldest cloud event not delivered yet. Defaults to 1000
                       required: [ key ]
                     sink:
                       type: string
@@ -241,6 +249,10 @@ spec:
                               format: uri
                             authentication:
                               type: object
+                              x-kubernetes-preserve-unknown-fields: true
+                            signing:
+                              type: object
+                              description: How to sign deliveries, following the Standard Webhooks specification. A secret, and a previous one while rotating it, or the secret that holds them with 'use'
                               x-kubernetes-preserve-unknown-fields: true
                           required: [ uri ]
                     sink:

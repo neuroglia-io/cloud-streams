@@ -167,6 +167,7 @@ public class SubscriptionValidator
                 this.RuleFor(s => s.Spec.Subscriber.Ordering!.Key).Matches("^[a-z0-9]+$").When(s => s.Spec.Subscriber.Ordering != null).OverridePropertyName("spec.subscriber.ordering.key").WithName("spec.subscriber.ordering.key")
                     .WithMessage("'spec.subscriber.ordering.key' must be the name of a context attribute, which only contains lower-case letters and digits");
                 this.RuleFor(s => s.Spec.Subscriber.Ordering!.MaxConcurrency).GreaterThan(0).When(s => s.Spec.Subscriber.Ordering?.MaxConcurrency != null).OverridePropertyName("spec.subscriber.ordering.maxConcurrency").WithName("spec.subscriber.ordering.maxConcurrency");
+                this.RuleFor(s => s.Spec.Subscriber.Ordering!.MaxInFlight).GreaterThan(0).When(s => s.Spec.Subscriber.Ordering?.MaxInFlight != null).OverridePropertyName("spec.subscriber.ordering.maxInFlight").WithName("spec.subscriber.ordering.maxInFlight");
                 this.RuleFor(s => s.Spec.Subscriber).Must(s => s.Batch == null || s.Ordering == null).OverridePropertyName("spec.subscriber").WithName("spec.subscriber")
                     .WithMessage("'spec.subscriber.batch' and 'spec.subscriber.ordering' cannot be combined");
             });
@@ -308,9 +309,10 @@ public class GatewayValidator
                         }
                         if (string.IsNullOrWhiteSpace(publisher.Name)) context.AddFailure($"{path}.name", $"'{path}.name' is required");
                         // a publisher identified by nothing would match no request, and one identified by both could be mistaken for either
-                        if ((publisher.ApiKey != null) == publisher.UsesToken) context.AddFailure(path, $"'{path}' must be identified either by an 'apiKey', or by the 'subject' or 'claims' of its bearer tokens");
+                        if ((publisher.ApiKey != null ? 1 : 0) + (publisher.Signature != null ? 1 : 0) + (publisher.UsesToken ? 1 : 0) != 1) context.AddFailure(path, $"'{path}' must be identified by exactly one of an 'apiKey', a 'signature', or the 'subject' or 'claims' of its bearer tokens");
                         if (publisher.ApiKey != null && string.IsNullOrWhiteSpace(publisher.ApiKey.Key) && publisher.ApiKey.Use == null) context.AddFailure($"{path}.apiKey", $"'{path}.apiKey' must set its 'key', or the secret that holds it with 'use'");
                         if (publisher.ApiKey?.Use != null && publisher.ApiKey.Use.Provider != null && !SecretProviders.AsEnumerable().Contains(publisher.ApiKey.Use.Provider)) context.AddFailure($"{path}.apiKey.use", $"'{path}.apiKey.use' must name one of the providers: {string.Join(", ", SecretProviders.AsEnumerable())}");
+                        if (publisher.Signature != null) foreach (var (signaturePath, error) in EndpointValidator.ValidateSigning(publisher.Signature, $"{path}.signature")) context.AddFailure(signaturePath, error);
                         if (publisher.Sources?.Any(string.IsNullOrWhiteSpace) == true) context.AddFailure($"{path}.sources", $"'{path}.sources' must not contain empty patterns");
                     }
                     var duplicate = publishers.Where(p => !string.IsNullOrWhiteSpace(p?.Name)).GroupBy(p => p.Name).FirstOrDefault(g => g.Count() > 1);

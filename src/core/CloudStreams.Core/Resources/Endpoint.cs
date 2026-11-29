@@ -65,6 +65,17 @@ public record Endpoint
     public virtual AuthenticationPolicy? Authentication { get; set; }
 
     /// <summary>
+    /// Gets/sets how to sign the deliveries made to the endpoint, if they are, following the Standard Webhooks specification. Only applies to HTTP endpoints
+    /// </summary>
+    public virtual SigningPolicy? Signing { get; set; }
+
+    /// <summary>
+    /// Gets a boolean indicating whether or not the endpoint is an object, rather than a bare address
+    /// </summary>
+    [JsonIgnore, YamlIgnore]
+    public virtual bool IsDefinition => this.Authentication != null || this.Signing != null;
+
+    /// <summary>
     /// Converts the specified address into a new <see cref="Endpoint"/>, without authentication
     /// </summary>
     /// <param name="uri">The address to convert</param>
@@ -79,17 +90,19 @@ public record Endpoint
         {
             this.Uri = new(scalar.Value, UriKind.RelativeOrAbsolute);
             this.Authentication = null;
+            this.Signing = null;
             return;
         }
         var definition = (EndpointDefinition?)nestedObjectDeserializer(typeof(EndpointDefinition)) ?? throw new YamlException("An endpoint must be an address, or an object with an address");
         this.Uri = definition.Uri;
         this.Authentication = definition.Authentication;
+        this.Signing = definition.Signing;
     }
 
     void IYamlConvertible.Write(IEmitter emitter, ObjectSerializer nestedObjectSerializer)
     {
-        if (this.Authentication == null) emitter.Emit(new Scalar(this.ToString()));
-        else nestedObjectSerializer(new EndpointDefinition() { Uri = this.Uri, Authentication = this.Authentication }, typeof(EndpointDefinition));
+        if (!this.IsDefinition) emitter.Emit(new Scalar(this.ToString()));
+        else nestedObjectSerializer(new EndpointDefinition() { Uri = this.Uri, Authentication = this.Authentication, Signing = this.Signing }, typeof(EndpointDefinition));
     }
 
 }
@@ -114,6 +127,12 @@ public record EndpointDefinition
     [DataMember(Order = 2, Name = "authentication"), JsonPropertyOrder(2), JsonPropertyName("authentication"), YamlMember(Order = 2, Alias = "authentication")]
     public virtual AuthenticationPolicy? Authentication { get; set; }
 
+    /// <summary>
+    /// Gets/sets how to sign the deliveries made to the endpoint, if they are
+    /// </summary>
+    [DataMember(Order = 3, Name = "signing"), JsonPropertyOrder(3), JsonPropertyName("signing"), YamlMember(Order = 3, Alias = "signing")]
+    public virtual SigningPolicy? Signing { get; set; }
+
 }
 
 /// <summary>
@@ -134,7 +153,7 @@ public class EndpointJsonConverter
                 return new(new Uri(reader.GetString()!, UriKind.RelativeOrAbsolute));
             case JsonTokenType.StartObject:
                 var definition = JsonSerializer.Deserialize<EndpointDefinition>(ref reader, options) ?? throw new JsonException("An endpoint must be an address, or an object with an address");
-                return new(definition.Uri, definition.Authentication);
+                return new(definition.Uri, definition.Authentication) { Signing = definition.Signing };
             default:
                 throw new JsonException($"Unexpected token '{reader.TokenType}' while reading an endpoint: expected an address, or an object with an address");
         }
@@ -143,8 +162,8 @@ public class EndpointJsonConverter
     /// <inheritdoc/>
     public override void Write(Utf8JsonWriter writer, Endpoint value, JsonSerializerOptions options)
     {
-        if (value.Authentication == null) writer.WriteStringValue(value.ToString());
-        else JsonSerializer.Serialize(writer, new EndpointDefinition() { Uri = value.Uri, Authentication = value.Authentication }, options);
+        if (!value.IsDefinition) writer.WriteStringValue(value.ToString());
+        else JsonSerializer.Serialize(writer, new EndpointDefinition() { Uri = value.Uri, Authentication = value.Authentication, Signing = value.Signing }, options);
     }
 
 }
