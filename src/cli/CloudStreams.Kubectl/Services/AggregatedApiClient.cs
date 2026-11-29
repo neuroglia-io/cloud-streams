@@ -136,6 +136,21 @@ public class AggregatedApiClient(KubernetesConnection connection)
     }
 
     /// <summary>
+    /// Traces a recorded cloud event: how it was ingested, and what happened to it for every subscription of its namespace
+    /// </summary>
+    /// <param name="namespace">The namespace of the cloud event</param>
+    /// <param name="id">The id of the cloud event</param>
+    /// <param name="source">The source of the cloud event, if any</param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
+    /// <returns>The trace of the cloud event</returns>
+    public virtual Task<JsonNode?> TraceAsync(string @namespace, string id, string? source, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        var query = string.IsNullOrWhiteSpace(source) ? string.Empty : $"?source={Uri.EscapeDataString(source)}";
+        return this.SendAsync(HttpMethod.Get, $"{BasePath}/namespaces/{Uri.EscapeDataString(@namespace)}/cloudevents/{Uri.EscapeDataString(id)}/trace{query}", null, cancellationToken);
+    }
+
+    /// <summary>
     /// Determines whether the Cloud Streams aggregated API is installed, by requesting its discovery document. The result is cached
     /// </summary>
     /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>

@@ -132,6 +132,8 @@ jobs:
           base=/apis/subresources.cloud-streams.io/v1/namespaces/tenant-a/subscriptions/orders
           kubectl get --raw $base/health | grep -q '"name":"orders"'
           kubectl get --raw "/apis/subresources.cloud-streams.io/v1/namespaces/tenant-a/cloudevents?length=3" | grep -q 'e2e-1'
+          # where's my event: the subscription delivered it
+          kubectl get --raw /apis/subresources.cloud-streams.io/v1/namespaces/tenant-a/cloudevents/e2e-1/trace | grep -q '"name":"orders","outcome":"delivered"'
           # a reader reads, and can't act; an operator acts, with the ClusterRoles of the chart bound in the namespace
           for role in reader operator; do
             kubectl create serviceaccount $role -n tenant-a
@@ -170,6 +172,8 @@ jobs:
           test "$(kubectl get subscription orders -n tenant-a -o jsonpath={.spec.suspended})" = "true"
           kubectl cloud-streams resume orders -n tenant-a
           kubectl cloud-streams events -n tenant-a --limit 3 | grep -q 'e2e-1'
+          kubectl cloud-streams trace e2e-1 -n tenant-a | tee trace.txt
+          grep -Eq '^orders +delivered' trace.txt
           # the subscription isn't faulted: there is nothing to skip
           if kubectl cloud-streams skip orders -n tenant-a; then echo "An event of a subscription that isn't faulted was skipped"; exit 1; fi
 
