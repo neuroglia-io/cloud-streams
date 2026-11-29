@@ -166,6 +166,31 @@ OFFSET   TIME                                ID      TYPE                      S
 $ kubectl cloud-streams events --partition by-type:com.example.order.placed.v1 --follow -o json
 ```
 
+### `trace <id> [--source <uri>] [--all]`
+
+Tells where a cloud event is: how it was ingested (offset, time, gateway, partitions, and the trace of its ingestion, linked to the tracing backend if the chart's `telemetry.traceUri` is set), and what happened to it for every subscription of the namespace. Subscriptions the event doesn't concern, i.e. `not-selected`, `filtered-out` and `not-subscribed`, are only listed with `--all`:
+
+```text
+$ kubectl cloud-streams trace order-42 -n tenant-a
+Event:      order-42 (com.example.order.placed.v1) from https://orders.example.com
+Offset:     1287
+Recorded:   2026-11-29T11:58:00.0000000+00:00 (2m ago)
+Gateway:    orders.tenant-a
+Trace:      4bf92f3577b34da6a3ce929d0e0e4736 https://jaeger.example.com/trace/4bf92f3577b34da6a3ce929d0e0e4736
+Partitions: by-source:https://orders.example.com, by-type:com.example.order.placed.v1
+Outcomes:   1 pending, 1 dead-lettered, 2 delivered, 3 not-selected
+
+SUBSCRIPTION   OUTCOME         OFFSET   ACKED   AHEAD   DETAIL
+shipping       pending         41       34      7       [suspended] The subscription has yet to deliver the cloud event, behind 7 record(s): the subscription is suspended
+billing        dead-lettered   41       50              The cloud event could not be delivered, and has been dead-lettered: it can be redelivered (The subscriber responded with 'BadRequest')
+audit          delivered       1287     1290            The subscription is past the cloud event, which it delivered, unless an operator skipped it
+invoicing      delivered       12       13              The subscription is past the cloud event, which it delivered, unless an operator skipped it
+
+3 subscription(s) not concerned by the event are hidden: use --all to list them.
+```
+
+Outcomes are inferred from the state of the subscriptions, nothing being recorded per delivery: `delivered` means that the subscription is past the event, which an operator may also have skipped, and a replayed subscription tells the state of its replay. The event is looked for among the 10,000 most recent of the namespace.
+
 ### `version`
 
 Prints the version of the plugin.
@@ -185,6 +210,7 @@ The plugin needs the following permissions in the namespaces it acts on. The cha
 | `get` (lag), `describe` (lag) | `get` | `subresources.cloud-streams.io` | `subscriptions/health` |
 | `dead-letters` | `get` | `subresources.cloud-streams.io` | `subscriptions/deadletters` |
 | `events` | `get` | `subresources.cloud-streams.io` | `cloudevents` |
+| `trace` | `get` | `subresources.cloud-streams.io` | `cloudevents/trace` |
 | `suspend`, `resume`, `skip`, `replay`, `redeliver` | `create` | `subresources.cloud-streams.io` | `subscriptions/suspend`, `subscriptions/resume`, `subscriptions/skip`, `subscriptions/replay`, `subscriptions/redeliver` |
 
 For instance, a role allowed to read subscriptions and skip faulted events, but not to replay them:

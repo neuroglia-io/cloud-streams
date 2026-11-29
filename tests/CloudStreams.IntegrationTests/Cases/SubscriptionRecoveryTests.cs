@@ -210,6 +210,53 @@ public sealed class SubscriptionRecoveryTests(CloudStreamsFixture fixture, ITest
         Assert.All(test.Items.Where(i => i.Matched), i => Assert.Equal("tested", i.Mutated!.Subject));
     }
 
+    [Fact]
+    public async Task An_Event_Should_Be_Traced_Through_The_Subscriptions_Of_Its_Namespace()
+    {
+        // arrange - one subscription per outcome
+        var name = "trace";
+        var delivered = fixture.Subscriber.Register($"{name}-delivered");
+        var refusing = fixture.Subscriber.Register($"{name}-dead-lettered", d => d.Id == "trace-me" ? 400 : 200);
+        var unused = fixture.Subscriber.Register($"{name}-unused");
+        await SubscribeAsync($"{name}-delivered", Source(), delivered);
+        await SubscribeAsync($"{name}-dead-lettered", Source(), refusing, spec =>
+        {
+            spec.Subscriber.RetryPolicy = new() { MaxAttempts = 0, BackoffDuration = RetryBackoffDuration.Constant(Duration.FromSeconds(0)) };
+            spec.DeadLetter = new();
+        });
+        await SubscribeAsync($"{name}-filtered-out", Source(), unused, spec => spec.Filter = new() { Type = CloudEventFilterType.Attributes, Attributes = new Dictionary<string, string>() { ["type"] = "io.cloud-streams.e2e.other.v1" } });
+        await SubscribeAsync($"{name}-pending", Source(), unused, spec => spec.Suspended = true);
+        await SubscribeAsync($"{name}-not-selected", new Uri("https://elsewhere.cloud-streams.io"), unused);
+
+        // act
+        await PublishAsync(Source(), "before", "trace-me");
+        await delivered.WaitForAsync(2);
+        await WaitForDeadLettersAsync($"{name}-dead-lettered", 1);
+        await WaitForSubscriptionAsync($"{name}-delivered", s => s.Status?.Stream?.AckedOffset == 2);
+        await WaitForSubscriptionAsync($"{name}-dead-lettered", s => s.Status?.Stream?.AckedOffset == 2);
+        var trace = await fixture.Api.CloudEvents.TraceAsync("trace-me", Source().OriginalString);
+        var missing = await Assert.ThrowsAsync<ProblemDetailsException>(() => fixture.Api.CloudEvents.TraceAsync("trace-me", "https://unknown.cloud-streams.io"));
+
+        // assert - the event is described as it was ingested
+        Assert.Equal("trace-me", trace.Event.Id);
+        Assert.Equal(Source(), trace.Event.Source);
+        Assert.NotNull(trace.RecordedAt);
+        Assert.Contains(trace.Partitions, p => p.Type == CloudEventPartitionType.BySource && p.Id == Source().OriginalString);
+        // assert - and what happened to it for each subscription, which consume the partition of its source, where it is the second event
+        var outcomes = trace.Subscriptions.Where(s => s.Name.StartsWith($"{name}-", StringComparison.Ordinal)).ToDictionary(s => s.Name);
+        Assert.Equal(CloudEventDeliveryOutcome.Delivered, outcomes[$"{name}-delivered"].Outcome);
+        Assert.Equal(1ul, outcomes[$"{name}-delivered"].Offset);
+        Assert.Equal(CloudEventDeliveryOutcome.DeadLettered, outcomes[$"{name}-dead-lettered"].Outcome);
+        Assert.Equal("trace-me", outcomes[$"{name}-dead-lettered"].DeadLetter!.Event.Id);
+        Assert.Equal(CloudEventDeliveryOutcome.FilteredOut, outcomes[$"{name}-filtered-out"].Outcome);
+        Assert.Equal(CloudEventDeliveryOutcome.Pending, outcomes[$"{name}-pending"].Outcome);
+        Assert.True(outcomes[$"{name}-pending"].Suspended);
+        Assert.Equal(1ul, outcomes[$"{name}-pending"].Ahead);
+        Assert.Equal(CloudEventDeliveryOutcome.NotSelected, outcomes[$"{name}-not-selected"].Outcome);
+        Assert.Null(outcomes[$"{name}-not-selected"].Offset);
+        Assert.Equal((int)HttpStatusCode.NotFound, missing.Problem.Status);
+    }
+
     async Task<Subscription> WaitForSubscriptionAsync(string name, Func<Subscription, bool> condition)
     {
         var deadline = DateTime.UtcNow.AddSeconds(30);

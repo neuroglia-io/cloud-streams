@@ -340,11 +340,12 @@ kubectl cloud-streams get subscriptions -n orders           # with their phase, 
 kubectl cloud-streams skip billing -n orders                # the event that faulted it, read from its status
 kubectl cloud-streams replay billing -n orders --from 2026-11-28T00:00:00Z
 kubectl cloud-streams dead-letters billing -n orders
+kubectl cloud-streams trace order-42 -n orders             # where's my event: what each subscription did with it
 ```
 
 It calls the subresources of the aggregated API `subresources.cloud-streams.io/v1`, which the API serves to the Kubernetes API server, with `api.aggregation.enabled`, true by default in Kubernetes mode:
 - **Authentication:** the API server authenticates the user, with any credentials of their kubeconfig, and proxies the request over TLS with its front-proxy client certificate. The API trusts the user that certificate vouches for, and no one else: it reads the CA and the allowed names from the `kube-system/extension-apiserver-authentication` ConfigMap.
-- **Authorization:** the API asks the API server, with a SubjectAccessReview, whether the user may `get` what reads, i.e. `subscriptions/health`, `subscriptions/deadletters` and `cloudevents`, and `create` what acts, i.e. `subscriptions/suspend`, `resume`, `skip`, `replay` and `redeliver`. The reader ClusterRole grants the former, and the operator and admin ClusterRoles both. `kubectl auth can-i` can't name a subresource of a group that serves no parent resource: use `--as` instead, e.g. `kubectl get --raw <path> --as=<user>`. Failures are Kubernetes `Status` objects, as for any resource.
+- **Authorization:** the API asks the API server, with a SubjectAccessReview, whether the user may `get` what reads, i.e. `subscriptions/health`, `subscriptions/deadletters`, `cloudevents` and `cloudevents/trace`, and `create` what acts, i.e. `subscriptions/suspend`, `resume`, `skip`, `replay` and `redeliver`. The reader ClusterRole grants the former, and the operator and admin ClusterRoles both. `kubectl auth can-i` can't name a subresource of a group that serves no parent resource: use `--as` instead, e.g. `kubectl get --raw <path> --as=<user>`. Failures are Kubernetes `Status` objects, as for any resource.
 - **Paths:** `/apis/subresources.cloud-streams.io/v1/namespaces/{namespace}/subscriptions/{name}/{subresource}`, and `.../namespaces/{namespace}/cloudevents`, e.g. `kubectl get --raw /apis/subresources.cloud-streams.io/v1/namespaces/orders/subscriptions/billing/health`, or `echo '{}' | kubectl create --raw .../billing/suspend -f -`.
 - **Certificates:** the API serves the aggregated API on port 8443, `api.aggregation.port`, with a certificate the operator issues with the CA of its webhook, and sets the CA bundle of the APIService. With `operator.webhook.certManager.enabled`, cert-manager issues it, and its CA injector sets the bundle. The API reloads a renewed certificate without restarting.
 - **One per cluster:** the `v1.subresources.cloud-streams.io` APIService is cluster-wide: a single release may enable it.
@@ -1119,6 +1120,21 @@ The dashboard's *Events* menu offers, besides the list and the timeline:
 
 - **Live**: the cloud events the gateway ingests, as they arrive, optionally filtered by source and/or type. The gateway's hub (`api/ws/events`) filters them: a client calls `Subscribe(source, type)`, with either left empty to match any, and only receives the matching events. Up to 500 events are kept on the page, and pausing it counts what it misses. `/events/live?source=…&type=…` opens it filtered.
 - **Search**: `GET /api/core/v1/cloud-events/search` reads the stream, or a partition (`partitionType` and `partitionId`), forwards from its start, from `from`, or from `offset`, and returns the records that match every criterion: `id`, `attributes[name]=regex` (for example `attributes[type]=order`), and `expression`, a jq condition on the record (for example `.data.total > 100`). Nothing is indexed: a search stops once it has found `maxResults` matches (20 by default, 100 at most), has read `maxScanned` records (10,000 at most), or has reached `to` or the end, and returns `nextOffset` to continue from, and the amount of records it `scanned`.
+- **Trace**, i.e. *where's my event?*: `GET /api/core/v1/cloud-events/trace?id=…&source=…&namespace=…` finds a cloud event by its id, and its source if several use the same id, among the 10,000 most recent of its namespace (`maxScanned`, 100,000 at most). It tells how it was ingested: its offset, when it was recorded, the gateway that ingested it, its partitions, and the trace of its ingestion. For every subscription of the namespace, it tells what happened to the event, with a sentence that explains why:
+
+  | Outcome | Meaning |
+  |---|---|
+  | `delivered` | the subscription is past the event, which it delivered, unless an operator skipped it |
+  | `pending` | the subscription has yet to deliver it, behind `ahead` records, e.g. because it is suspended, or its subscriber unreachable |
+  | `awaiting-ack` | the event has been delivered, and the subscriber deferred its acknowledgement |
+  | `faulted` | the event faulted the subscription, which is stuck on it, with the `fault` |
+  | `dead-lettered` | the event could not be delivered, and has been set aside, with its `deadLetter` |
+  | `filtered-out` | the event doesn't match the subscription's filter, evaluated as its broker does |
+  | `not-selected` | the event isn't in the partition the subscription consumes |
+  | `not-subscribed` | the event was recorded before the subscription started, from the end of its stream |
+  | `unknown` | the subscription doesn't track its offset, or the event isn't among the most recent of its partition |
+
+  Nothing is recorded per delivery: outcomes are inferred from the state of the subscriptions, so a replayed subscription tells the state of its replay. An event that isn't found returns `404`, which tells why it may be missing, e.g. because the gateway refused it. The trace of the ingestion is linked to the tracing backend with `CloudStreams:Tracing:TraceUri`, the chart's `telemetry.traceUri`, in which `{traceId}` is replaced, e.g. `https://jaeger.example.com/trace/{traceId}`. The dashboard's *Trace* page, the MCP tool `TraceEvent`, `kubectl cloud-streams trace` and the aggregated API's `cloudevents/{id}/trace` serve it too.
 - **Publish**: `POST /api/core/v1/cloud-events/publish` publishes a cloud event as the calling user, through the gateway's admission pipeline (validation, deduplication, rate limits and schema), and returns its `outcome` (`stored`, `duplicate` or `ignored`). It requires the operator role, and returns `501` on the standalone API, which has no gateway. The page starts from a blank event or from the latest event of a source and type.
 
 The details of an event show its data as indented JSON, as text, or, for binary data (`data_base64`), as a hexadecimal preview, and can copy the event or its data, and download the data as a file of its media type.

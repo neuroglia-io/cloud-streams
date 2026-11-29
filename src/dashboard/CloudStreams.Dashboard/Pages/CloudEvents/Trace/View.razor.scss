@@ -1,0 +1,33 @@
+// the accent of a subscription tells its outcome at a glance, and its badge tells it in words
+$outcomes: (
+    "delivered": var(--bs-success),
+    "pending": var(--bs-info),
+    "awaiting-ack": var(--bs-warning),
+    "faulted": var(--bs-danger),
+    "dead-lettered": var(--bs-danger),
+    "unknown": var(--bs-secondary),
+    "filtered-out": var(--bs-border-color),
+    "not-subscribed": var(--bs-border-color),
+    "not-selected": var(--bs-border-color)
+);
+
+@each $name, $color in $outcomes {
+    .outcome-#{$name} {
+        --outcome-color: #{$color};
+    }
+}
+
+.trace-subscription {
+    border-left: 0.25rem solid var(--outcome-color, var(--bs-border-color));
+}
+
+.outcome-icon {
+    color: var(--outcome-color, var(--bs-secondary));
+}
+
+.trace-problem pre {
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 30vh;
+    color: inherit;
+}

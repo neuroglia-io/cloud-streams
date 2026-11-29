@@ -82,6 +82,23 @@ public class CloudEventToolset(ILogger<CloudEventToolset> logger, IMediator medi
     }
 
     /// <summary>
+    /// Traces a recorded cloud event: how it was ingested, and what happened to it for every subscription of its namespace
+    /// </summary>
+    /// <param name="id">The id of the cloud event to trace</param>
+    /// <param name="source">The source of the cloud event, if any</param>
+    /// <param name="namespace">The namespace of the cloud event</param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
+    /// <returns>The trace of the cloud event</returns>
+    [McpServerTool(Name = "TraceEvent"), Description("Answers 'where is my event?': finds a recorded cloud event by its id, among the most recent of its namespace, and tells how it was ingested (offset, time, gateway, trace id) and, for every subscription of the namespace, whether it was delivered, is pending (and behind how many records), awaits its acknowledgement, faulted the subscription, was dead-lettered, was filtered out, or isn't in the partition the subscription consumes, with a sentence that explains why. Outcomes are inferred from the state of the subscriptions: 'delivered' means the subscription is past the event, which an operator may also have skipped")]
+    public virtual async Task<CloudEventTrace> TraceEventAsync([Description("The id of the cloud event to trace")] string id, [Description("The source of the cloud event, if several sources may use the same id")] string? source = null, [Description("The namespace of the cloud event. Defaults to 'default'")] string? @namespace = null, CancellationToken cancellationToken = default)
+    {
+        var resolved = string.IsNullOrWhiteSpace(@namespace) ? Neuroglia.Data.Infrastructure.ResourceOriented.Namespace.DefaultNamespaceName : @namespace;
+        ToolAuthorization.EnsureAccess(httpContextAccessor, resolved, CloudStreamsAccessLevel.Read);
+        var result = ProcessResult(await Mediator.ExecuteAsync(new TraceCloudEventQuery(id, source, resolved), cancellationToken).ConfigureAwait(false));
+        return result.Data!;
+    }
+
+    /// <summary>
     /// Gets the cloud event partition's metadata
     /// </summary>
     /// <param name="type">The type of the partition to get the metadata of</param>

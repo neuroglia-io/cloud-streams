@@ -42,6 +42,7 @@ public sealed class CloudStreamsRootCommand
         this.Subcommands.Add(new DeadLettersCommand(environment, connectionOptions));
         this.Subcommands.Add(new RedeliverCommand(environment, connectionOptions));
         this.Subcommands.Add(new EventsCommand(environment, connectionOptions));
+        this.Subcommands.Add(new TraceCommand(environment, connectionOptions));
         this.Subcommands.Add(new VersionCommand(environment));
     }
 

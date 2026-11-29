@@ -117,6 +117,10 @@ cloud-streams.io/{{ $.component }}: {{ . | quote }}
 - name: OTEL_EXPORTER_OTLP_ENDPOINT
   value: {{ . | quote }}
 {{- end }}
+{{- with .Values.telemetry.traceUri }}
+- name: CloudStreams__Tracing__TraceUri
+  value: {{ . | quote }}
+{{- end }}
 {{- end }}
 
 {{/* The probes of a component, on its health endpoints: pass a dict with the root context and the port */}}

@@ -119,6 +119,9 @@ retention:
 telemetry:
   # the OTLP endpoint traces, metrics and logs are exported to, if any, e.g. 'http://otel-collector:4317'
   otlpEndpoint: ""
+  # the address of a trace in the tracing backend the spans are exported to, in which '{traceId}' is replaced by the id of a trace, e.g.
+  # 'https://jaeger.example.com/trace/{traceId}': the trace of a cloud event links to the trace of its ingestion (see the README's 'Working with events')
+  traceUri: ""
 
 # where the broker and the gateway read the secrets of authenticated endpoints from, e.g. those of sinks and feeds (see the README's 'Transports' section)
 secrets:

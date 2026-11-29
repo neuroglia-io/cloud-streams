@@ -4,6 +4,7 @@
 @using System.Reactive.Linq
 @using CloudStreams.Dashboard.StateManagement
 @inherits StatefulComponent<View, CloudEventListStore, CloudEventListState>
+@inject NamespaceContext NamespaceContext
 
 <ApplicationTitle HelpTopic="HelpTopicCatalog.Events">Events</ApplicationTitle>
 
@@ -34,8 +35,11 @@
                             </div>
                         </td>
                         <td>
-                            <div class="contained">
-                                @e.Id
+                            <div class="d-flex align-items-start gap-1">
+                                <div class="contained">
+                                    @e.Id
+                                </div>
+                                <a class="link-secondary" href="@Trace.View.Href(e.Id, e.Source.OriginalString, NamespaceContext.Current)" @onclick:stopPropagation title="Where did this event go?" aria-label="@($"Trace the event '{e.Id}'")"><i class="bi bi-signpost-2" aria-hidden="true"></i></a>
                             </div>
                         </td>
                         <td>

@@ -45,6 +45,25 @@ public class CloudEventsController(IMediator mediator, IServiceProvider serviceP
     }
 
     /// <summary>
+    /// Traces a recorded cloud event: how it was ingested, and what happened to it for every subscription of its namespace
+    /// </summary>
+    /// <param name="id">The id of the cloud event to trace</param>
+    /// <param name="source">The source of the cloud event, if any, which tells it apart from cloud events of other sources with the same id</param>
+    /// <param name="namespace">The namespace of the cloud event</param>
+    /// <param name="maxScanned">The maximum amount of the most recent cloud events of the namespace, and of each partition, to look the cloud event for among</param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
+    /// <returns>A new <see cref="IActionResult"/> whose body is the trace of the cloud event, or <c>404 Not Found</c> if it isn't among the most recent ones</returns>
+    /// <remarks>What happened to the cloud event is inferred from the state of the subscriptions: nothing is recorded per delivery</remarks>
+    [HttpGet("trace")]
+    [ProducesResponseType(typeof(CloudEventTrace), (int)HttpStatusCode.OK)]
+    [ProducesErrorResponseType(typeof(Neuroglia.ProblemDetails))]
+    public virtual async Task<IActionResult> Trace([FromQuery] string id, [FromQuery] string? source = null, [FromQuery(Name = "namespace")] string? @namespace = null, [FromQuery] ulong? maxScanned = null, CancellationToken cancellationToken = default)
+    {
+        var result = await this.Mediator.ExecuteAsync(new TraceCloudEventQuery(id, source, @namespace, maxScanned), cancellationToken).ConfigureAwait(false);
+        return result.Status is < 200 or >= 300 ? this.Problem(result) : this.Process(result);
+    }
+
+    /// <summary>
     /// Publishes the specified cloud event, as the calling user, through the gateway's admission pipeline, e.g. to test a subscription
     /// </summary>
     /// <param name="cloudEvent">The cloud event to publish</param>

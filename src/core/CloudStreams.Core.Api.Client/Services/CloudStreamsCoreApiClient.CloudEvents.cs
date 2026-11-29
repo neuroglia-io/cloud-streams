@@ -110,6 +110,19 @@ public partial class CloudStreamsCoreApiClient
     }
 
     /// <inheritdoc/>
+    public virtual async Task<CloudEventTrace> TraceAsync(string id, string? source = null, string? @namespace = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        var query = $"id={Uri.EscapeDataString(id)}";
+        if (!string.IsNullOrWhiteSpace(source)) query += $"&source={Uri.EscapeDataString(source)}";
+        if (!string.IsNullOrWhiteSpace(@namespace)) query += $"&namespace={Uri.EscapeDataString(@namespace)}";
+        using var request = await this.ProcessRequestAsync(new HttpRequestMessage(HttpMethod.Get, $"{CloudEventsApiPath}trace?{query}"), cancellationToken).ConfigureAwait(false);
+        using var response = await this.ProcessResponseAsync(await this.HttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+        var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        return this.Serializer.Deserialize<CloudEventTrace>(json)!;
+    }
+
+    /// <inheritdoc/>
     public virtual async Task<CloudEventPublication> PublishAsync(CloudEvent e, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(e);

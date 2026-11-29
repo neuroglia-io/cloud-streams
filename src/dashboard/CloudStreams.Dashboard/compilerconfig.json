@@ -24,6 +24,10 @@
     "inputFile": "Pages/CloudEvents/List/View.razor.scss"
   },
   {
+    "outputFile": "Pages/CloudEvents/Trace/View.razor.css",
+    "inputFile": "Pages/CloudEvents/Trace/View.razor.scss"
+  },
+  {
     "outputFile": "Components/CloudEventOffcanvas/CloudEventOffcanvas.razor.css",
     "inputFile": "Components/CloudEventOffcanvas/CloudEventOffcanvas.razor.scss"
   },

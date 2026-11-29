@@ -8,6 +8,9 @@
 {{- with .Values.telemetry.otlpEndpoint }}
 {{- $workloadEnv = append $workloadEnv (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" .) }}
 {{- end }}
+{{- with .Values.telemetry.traceUri }}
+{{- $workloadEnv = append $workloadEnv (dict "name" "CloudStreams__Tracing__TraceUri" "value" .) }}
+{{- end }}
 {{- with .Values.retention.maxAge }}
 {{- $workloadEnv = append $workloadEnv (dict "name" "Retention__MaxAge" "value" .) }}
 {{- end }}

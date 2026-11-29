@@ -22,9 +22,9 @@ rules:
     resources: {{ toJson (concat $kinds $statuses) }}
     verbs: [ get, list, watch ]
   {{- if $aggregated }}
-  # reading through the aggregated API: the health of subscriptions, their dead letters and the cloud events of the namespace
+  # reading through the aggregated API: the health of subscriptions, their dead letters, and the cloud events of the namespace and their traces
   - apiGroups: [ subresources.cloud-streams.io ]
-    resources: [ subscriptions/health, subscriptions/deadletters, cloudevents ]
+    resources: [ subscriptions/health, subscriptions/deadletters, cloudevents, cloudevents/trace ]
     verbs: [ get ]
   {{- end }}
 ---
@@ -46,9 +46,9 @@ rules:
     resources: [ subscriptions, subscriptions/status ]
     verbs: [ patch, update ]
   {{- if $aggregated }}
-  # reading through the aggregated API: the health of subscriptions, their dead letters and the cloud events of the namespace
+  # reading through the aggregated API: the health of subscriptions, their dead letters, and the cloud events of the namespace and their traces
   - apiGroups: [ subresources.cloud-streams.io ]
-    resources: [ subscriptions/health, subscriptions/deadletters, cloudevents ]
+    resources: [ subscriptions/health, subscriptions/deadletters, cloudevents, cloudevents/trace ]
     verbs: [ get ]
   {{- end }}
   {{- if $aggregated }}
@@ -69,9 +69,9 @@ rules:
     resources: {{ toJson (concat $kinds $statuses) }}
     verbs: [ get, list, watch, create, update, patch, delete, deletecollection ]
   {{- if $aggregated }}
-  # reading through the aggregated API: the health of subscriptions, their dead letters and the cloud events of the namespace
+  # reading through the aggregated API: the health of subscriptions, their dead letters, and the cloud events of the namespace and their traces
   - apiGroups: [ subresources.cloud-streams.io ]
-    resources: [ subscriptions/health, subscriptions/deadletters, cloudevents ]
+    resources: [ subscriptions/health, subscriptions/deadletters, cloudevents, cloudevents/trace ]
     verbs: [ get ]
   {{- end }}
   {{- if $aggregated }}
