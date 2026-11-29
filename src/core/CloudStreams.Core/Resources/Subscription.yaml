@@ -46,10 +46,14 @@ spec:
                       enum:
                         - attributes
                         - expression
+                        - sql
                     attributes:
                       type: object
                     expression:
                       type: string
+                    sql:
+                      type: string
+                      description: A CloudEvents SQL expression (CESQL), which cloud events only pass if it evaluates to true, without any error
                   oneOf:
                     - properties:
                         type:
@@ -65,6 +69,13 @@ spec:
                       required:
                         - type
                         - expression
+                    - properties:
+                        type:
+                          enum: 
+                            - sql
+                      required:
+                        - type
+                        - sql
                 mutation:
                   type: object
                   properties:

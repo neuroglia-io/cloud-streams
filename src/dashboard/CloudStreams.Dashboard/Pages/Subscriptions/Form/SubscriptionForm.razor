@@ -104,6 +104,7 @@
                 <div id="@FieldId("filter")" role="radiogroup">
                     @Radio("filter", "all", "Every event", filterMode == "all", () => SetFilterMode("all"))
                     @Radio("filter", "attributes", "The events whose attributes match patterns", filterMode == "attributes", () => SetFilterMode("attributes"))
+                    @Radio("filter", "sql", "The events that satisfy a CloudEvents SQL condition", filterMode == "sql", () => SetFilterMode("sql"))
                     @Radio("filter", "expression", "The events that satisfy a jq condition", filterMode == "expression", () => SetFilterMode("expression"))
                 </div>
             </FormField>
@@ -114,6 +115,15 @@
                         <KeyValueInput Id="@FieldId("attributes")" Value="Model.Spec.Filter?.Attributes" ValueChanged="SetAttributes" KeyLabel="Attribute" ValueLabel="Pattern" KeyPlaceholder="attribute, e.g. type" ValuePlaceholder="regular expression, e.g. ^com\.example\.order\." ValueClass="font-monospace" KeySuggestions="KnownAttributes" AddText="Add a pattern" />
                     </ChildContent>
                     <HelpContent>Every pattern must match. Patterns are regular expressions, and are not anchored: <code>order</code> also matches <code>reorder</code>. Use <code>^order$</code> to match the whole value.</HelpContent>
+                </FormField>
+            }
+            @if (filterMode == "sql")
+            {
+                <FormField Id="@FieldId("sql")" Label="Condition" Required="true" Error="@ErrorOf("sql")" CssClass="ps-3">
+                    <ChildContent>
+                        <textarea id="@FieldId("sql")" rows="3" class="form-control form-control-sm font-monospace @Invalid("sql")" spellcheck="false" placeholder="type LIKE 'com.example.order.%' AND EXISTS subject" value="@Model.Spec.Filter?.Sql" @onchange="SetSql" aria-describedby="@FormField.DescribedBy(FieldId("sql"))"></textarea>
+                    </ChildContent>
+                    <HelpContent>A <a href="https://github.com/cloudevents/spec/blob/main/cesql/spec.md" target="_blank" rel="noopener">CloudEvents SQL</a> condition on the event's attributes, as Knative triggers use. An event only matches if it is true without any error: check optional attributes with <code>EXISTS</code> first.</HelpContent>
                 </FormField>
             }
             @if (filterMode == "expression")
@@ -263,6 +273,7 @@
         ["spec.partition.id"] = ("partition", 1),
         ["spec.filter.attributes"] = ("attributes", 1),
         ["spec.filter.expression"] = ("expression", 1),
+        ["spec.filter.sql"] = ("sql", 1),
         ["spec.mutation.expression"] = ("mutation-expression", 2),
         ["spec.mutation.webhook.serviceUri"] = ("webhook", 2),
         ["spec.deadLetter"] = ("dead-letter-target", 3)
@@ -292,7 +303,7 @@
         spec.Subscriber ??= new();
         webhookUri = spec.Mutation?.Webhook?.ServiceUri?.OriginalString;
         deliveryMode = spec.Subscriber.Batch != null ? "batch" : spec.Subscriber.Ordering != null ? "parallel" : "one";
-        filterMode = spec.Filter == null ? "all" : spec.Filter.Type == CloudEventFilterType.Expression ? "expression" : "attributes";
+        filterMode = spec.Filter == null ? "all" : spec.Filter.Type switch { CloudEventFilterType.Expression => "expression", CloudEventFilterType.Sql => "sql", _ => "attributes" };
         startMode = spec.Stream == null ? "live" : spec.Stream.Offset switch { null or StreamPosition.EndOfStream => "new", 0 => "beginning", _ => "offset" };
         deadLetterMode = spec.DeadLetter == null ? "fault" : spec.DeadLetter.IsForwarded ? "send" : "store";
         advancedSubscriber = spec.Subscriber.RateLimit != null || spec.Subscriber.Timeout != null || spec.Subscriber.RetryPolicy != null || deliveryMode != "one" || spec.Subscriber.Ack != null;
@@ -331,6 +342,7 @@
                     else if (spec.Filter.Attributes.FirstOrDefault(a => !IsValidPattern(a.Value)) is { Key: not null } invalid) errors["attributes"] = $"The pattern of '{invalid.Key}' is not a valid regular expression";
                 }
                 if (filterMode == "expression" && string.IsNullOrWhiteSpace(spec.Filter?.Expression)) errors["expression"] = "Enter a condition, or deliver every event";
+                if (filterMode == "sql" && CloudStreams.Core.Cesql.CesqlExpression.ValidateFilter(spec.Filter?.Sql) is { } sqlError) errors["sql"] = string.IsNullOrWhiteSpace(spec.Filter?.Sql) ? "Enter a condition, or deliver every event" : sqlError;
                 break;
             case 2:
                 if (spec.Mutation?.Type == CloudEventMutationType.Expression && string.IsNullOrWhiteSpace(spec.Mutation.Expression as string)) errors["mutation-expression"] = "Enter an expression, or deliver events as they are";
@@ -365,6 +377,9 @@
                     break;
                 case "expression":
                     <text>the events that satisfy <code>@spec.Filter!.Expression</code></text>
+                    break;
+                case "sql":
+                    <text>the events that satisfy <code>@spec.Filter!.Sql</code></text>
                     break;
                 default:
                     <text>every event</text>
@@ -427,6 +442,7 @@
         {
             "attributes" => new() { Type = CloudEventFilterType.Attributes, Attributes = Model.Spec.Filter?.Attributes ?? new Dictionary<string, string>() },
             "expression" => new() { Type = CloudEventFilterType.Expression, Expression = Model.Spec.Filter?.Expression },
+            "sql" => new() { Type = CloudEventFilterType.Sql, Sql = Model.Spec.Filter?.Sql },
             _ => null
         };
     }
@@ -439,6 +455,11 @@
     void SetExpression(ChangeEventArgs e)
     {
         Model.Spec.Filter = new() { Type = CloudEventFilterType.Expression, Expression = string.IsNullOrWhiteSpace(e.Value?.ToString()) ? null : e.Value!.ToString() };
+    }
+
+    void SetSql(ChangeEventArgs e)
+    {
+        Model.Spec.Filter = new() { Type = CloudEventFilterType.Sql, Sql = string.IsNullOrWhiteSpace(e.Value?.ToString()) ? null : e.Value!.ToString() };
     }
 
     void SetMutation(CloudEventMutationType? type)

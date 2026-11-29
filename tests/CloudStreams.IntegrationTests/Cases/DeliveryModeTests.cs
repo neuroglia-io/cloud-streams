@@ -187,4 +187,31 @@ public sealed class DeliveryModeTests(CloudStreamsFixture fixture, ITestOutputHe
         }
     }
 
+    [Fact]
+    public async Task Only_The_Events_A_CloudEvents_Sql_Filter_Selects_Should_Be_Delivered()
+    {
+        // arrange - events without a subject fail the filter, unless it checks that they have one
+        var endpoint = fixture.Subscriber.Register(Name());
+        await SubscribeAsync(Name(), Source(), endpoint, spec => spec.Filter = new() { Type = CloudEventFilterType.Sql, Sql = "NOT EXISTS subject OR subject IN ('eu', 'uk')" });
+
+        // act
+        await PublishAsync(Source(), [("eu-0", "eu"), ("us-0", "us"), ("none-0", null), ("uk-0", "uk")]);
+
+        // assert - the offset moves past the events filtered out
+        var deliveries = await endpoint.WaitForAsync(3);
+        Assert.Equal(["eu-0", "none-0", "uk-0"], deliveries.Select(d => d.Id));
+        await WaitForAckedOffsetAsync(Name(), 4);
+        Assert.Equal(3, endpoint.Deliveries.Count);
+    }
+
+    [Fact]
+    public async Task A_Subscription_With_An_Invalid_CloudEvents_Sql_Filter_Should_Be_Refused()
+    {
+        // act
+        var exception = await Assert.ThrowsAnyAsync<Exception>(() => SubscribeAsync(Name(), Source(), fixture.Subscriber.Register(Name()), spec => spec.Filter = new() { Type = CloudEventFilterType.Sql, Sql = "subject LIKE" }));
+
+        // assert
+        Assert.Contains("spec.filter.sql", exception.Message);
+    }
+
 }

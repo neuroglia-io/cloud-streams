@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using CloudStreams.Core.Cesql;
 using Neuroglia.Data.Infrastructure.EventSourcing;
 using Neuroglia.Serialization;
 using System.Text.Json.Nodes;
@@ -31,7 +32,8 @@ namespace CloudStreams.Core.Application.Services;
 /// </para>
 /// <para>
 /// Filters made only of <c>exact</c>, <c>prefix</c> and <c>suffix</c> expressions, on different attributes, are compiled into attribute filters; filters that use
-/// <c>all</c>, <c>any</c> or <c>not</c> otherwise, into a runtime expression. The optional <c>sql</c> dialect is not supported.
+/// <c>all</c>, <c>any</c>, <c>not</c> or <c>sql</c> otherwise, into a CloudEvents SQL filter. Subscriptions stored by previous versions keep the runtime expression
+/// they were compiled into, which remains supported.
 /// </para>
 /// </remarks>
 public class CloudEventSubscriptionManager(IResourceRepository resources, IJsonSerializer serializer)
@@ -223,6 +225,12 @@ public static class CloudEventSubscriptionFilter
     sealed record All(IReadOnlyList<Node> Nodes) : Node;
     sealed record Any(IReadOnlyList<Node> Nodes) : Node;
     sealed record Not(Node Node) : Node;
+    sealed record Sql(string Expression) : Node;
+
+    /// <summary>
+    /// The attributes every cloud event has, which CloudEvents SQL can address without first checking that they exist
+    /// </summary>
+    static readonly HashSet<string> RequiredAttributes = [CloudEventAttributes.SpecVersion, CloudEventAttributes.Id, CloudEventAttributes.Source, CloudEventAttributes.Type];
 
     /// <summary>
     /// Compiles the source, types and filters of the specified subscription into a Cloud Streams filter
@@ -249,8 +257,70 @@ public static class CloudEventSubscriptionFilter
         if (conditions.Count == 0) return null;
         var attributes = ToAttributeFilters(conditions);
         if (attributes != null) return new() { Type = CloudEventFilterType.Attributes, Attributes = attributes };
+        var root = conditions.Count == 1 ? conditions[0] : new All(conditions);
+        if (TryToSql(root, out var sql)) return new() { Type = CloudEventFilterType.Sql, Sql = sql };
+        // a filter CloudEvents SQL cannot express faithfully, e.g. on an attribute whose name it cannot address, is compiled into a runtime expression, as before
+        if (Contains<Sql>(root)) throw Invalid("A filter that uses the 'sql' dialect can only be combined with filters on attributes whose names are made of lower-case letters and digits, and whose values contain no backslash");
         return new() { Type = CloudEventFilterType.Expression, Expression = $"${{ {ToExpression(new All(conditions))} }}" };
     }
+
+    static bool Contains<T>(Node node) where T : Node => node switch
+    {
+        T => true,
+        All all => all.Nodes.Any(Contains<T>),
+        Any any => any.Nodes.Any(Contains<T>),
+        Not not => Contains<T>(not.Node),
+        _ => false
+    };
+
+    /// <summary>
+    /// Compiles the specified node into a CloudEvents SQL expression
+    /// </summary>
+    /// <remarks>
+    /// In CloudEvents SQL, addressing an attribute that a cloud event does not have is an error, which fails the whole filter, while in the Subscriptions API it only
+    /// fails the match: every match on an optional attribute is therefore guarded by <c>EXISTS</c>, so that <c>not</c> and <c>any</c> keep their meaning
+    /// </remarks>
+    static bool TryToSql(Node node, out string sql)
+    {
+        sql = string.Empty;
+        switch (node)
+        {
+            case Sql expression:
+                sql = expression.Expression;
+                return true;
+            case Match match:
+                if (!Regex.IsMatch(match.Attribute, "^[a-z0-9]+$") || match.Value.Contains('\\')) return false;
+                var test = match.Dialect switch
+                {
+                    "exact" => $"{match.Attribute} = {Quote(match.Value)}",
+                    "prefix" => $"{match.Attribute} LIKE {Quote(EscapeLike(match.Value) + "%")}",
+                    _ => $"{match.Attribute} LIKE {Quote("%" + EscapeLike(match.Value))}"
+                };
+                sql = RequiredAttributes.Contains(match.Attribute) ? test : $"(EXISTS {match.Attribute} AND {test})";
+                return true;
+            case All all:
+            case Any any:
+                var nodes = node is All a ? a.Nodes : ((Any)node).Nodes;
+                var parts = new List<string>(nodes.Count);
+                foreach (var child in nodes)
+                {
+                    if (!TryToSql(child, out var part)) return false;
+                    parts.Add($"({part})");
+                }
+                sql = parts.Count == 1 ? parts[0][1..^1] : string.Join(node is All ? " AND " : " OR ", parts);
+                return parts.Count > 0;
+            case Not not:
+                if (!TryToSql(not.Node, out var negated)) return false;
+                sql = $"NOT ({negated})";
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    static string Quote(string value) => $"'{value.Replace("'", "''")}'";
+
+    static string EscapeLike(string value) => value.Replace("%", "\\%").Replace("_", "\\_");
 
     /// <summary>
     /// Describes the filter of a Cloud Streams subscription that has not been created through the CloudEvents Subscriptions API, as well as it can
@@ -259,7 +329,7 @@ public static class CloudEventSubscriptionFilter
     /// <returns>A new <see cref="CloudEventSubscription"/></returns>
     /// <remarks>
     /// A partition by source or type is described as the subscription's source or types, and attribute filters that are anchored literals as <c>exact</c>,
-    /// <c>prefix</c> or <c>suffix</c> filters. Other filters cannot be described, and are left out
+    /// <c>prefix</c> or <c>suffix</c> filters, and CloudEvents SQL filters as <c>sql</c> filters. Other filters cannot be described, and are left out
     /// </remarks>
     public static CloudEventSubscription Describe(Subscription resource)
     {
@@ -285,6 +355,7 @@ public static class CloudEventSubscriptionFilter
             }
             if (filters.Count > 0) described.Filters = [.. filters.Select(f => new JsonObject() { [f.Key] = f.Value })];
         }
+        else if (resource.Spec.Filter?.Type == CloudEventFilterType.Sql && !string.IsNullOrWhiteSpace(resource.Spec.Filter.Sql)) described.Filters = [new JsonObject() { ["sql"] = resource.Spec.Filter.Sql }];
         if (resource.Spec.Stream?.Offset is long offset) described.Config = new() { [CloudEventSubscriptionManager.OffsetConfigKey] = offset };
         return described;
     }
@@ -315,9 +386,11 @@ public static class CloudEventSubscriptionFilter
             case "not":
                 return new Not(Parse(value as JsonObject, $"{path}.not"));
             case "sql":
-                throw Invalid($"'{path}' uses the 'sql' filter dialect, which is not supported");
+                if (value is not JsonValue sqlValue || !sqlValue.TryGetValue<string>(out var sql) || string.IsNullOrWhiteSpace(sql)) throw Invalid($"'{path}.sql' must be a CloudEvents SQL expression");
+                if (CesqlExpression.ValidateFilter(sql) is { } error) throw Invalid($"'{path}.sql' is not a valid CloudEvents SQL filter: {error}");
+                return new Sql(sql);
             default:
-                throw Invalid($"'{path}' uses the '{dialect}' filter dialect, which is not supported. Supported dialects: exact, prefix, suffix, all, any, not");
+                throw Invalid($"'{path}' uses the '{dialect}' filter dialect, which is not supported. Supported dialects: exact, prefix, suffix, all, any, not, sql");
         }
     }
 

@@ -86,7 +86,7 @@ public class CloudEventSubscriptionsTests
     }
 
     [Fact]
-    public async Task Any_And_Not_Filters_Should_Compile_Into_An_Expression_That_Applies_Them()
+    public async Task Any_And_Not_Filters_Should_Compile_Into_A_CloudEvents_Sql_Filter_That_Applies_Them()
     {
         // arrange - push or pull request events, but not those of the 'spec' repository
         var subscription = new CloudEventSubscription()
@@ -102,7 +102,8 @@ public class CloudEventSubscriptionsTests
         var filter = CloudEventSubscriptionFilter.Compile(subscription);
 
         // assert
-        Assert.Equal(CloudEventFilterType.Expression, filter!.Type);
+        Assert.Equal(CloudEventFilterType.Sql, filter!.Type);
+        Assert.Equal("((type = 'com.github.push') OR (type = 'com.github.pull_request')) AND (NOT ((EXISTS subject AND subject LIKE '%/spec')))", filter.Sql);
         Assert.True(await SelectsAsync(subscription, Record("com.github.push", subject: "/cloudevents/sdk")));
         Assert.True(await SelectsAsync(subscription, Record("com.github.pull_request", subject: "/cloudevents/sdk")));
         Assert.False(await SelectsAsync(subscription, Record("com.github.push", subject: "/cloudevents/spec")));
@@ -119,8 +120,59 @@ public class CloudEventSubscriptionsTests
         Assert.True(await SelectsAsync(subscription, Record("t", subject: "something else")));
     }
 
+    [Fact]
+    public async Task Values_Should_Be_Escaped_In_CloudEvents_Sql_Filters()
+    {
+        // quotes are doubled, and the wildcards of LIKE escaped
+        var subscription = new CloudEventSubscription() { Filters = [Filter("""{ "any": [ { "exact": { "subject": "it's" } }, { "prefix": { "subject": "100%_" } } ] }""")] };
+        Assert.Equal(CloudEventFilterType.Sql, CloudEventSubscriptionFilter.Compile(subscription)!.Type);
+        Assert.True(await SelectsAsync(subscription, Record("t", subject: "it's")));
+        Assert.True(await SelectsAsync(subscription, Record("t", subject: "100%_ done")));
+        Assert.False(await SelectsAsync(subscription, Record("t", subject: "100 done")));
+        Assert.False(await SelectsAsync(subscription, Record("t", subject: "1000 done")));
+    }
+
+    [Fact]
+    public async Task The_Sql_Dialect_Should_Be_Applied_Alone_Or_With_Other_Filters()
+    {
+        // arrange
+        var alone = new CloudEventSubscription() { Filters = [Filter("""{ "sql": "type LIKE 'com.github.%' AND subject <> '/spec'" }""")] };
+        var combined = new CloudEventSubscription() { Source = "https://github.com/cloudevents", Filters = [Filter("""{ "sql": "type LIKE 'com.github.%'" }""")] };
+
+        // act
+        var aloneFilter = CloudEventSubscriptionFilter.Compile(alone);
+        var combinedFilter = CloudEventSubscriptionFilter.Compile(combined);
+
+        // assert - an event without a subject fails the filter, as CloudEvents SQL requires
+        Assert.Equal("type LIKE 'com.github.%' AND subject <> '/spec'", aloneFilter!.Sql);
+        Assert.True(await SelectsAsync(alone, Record("com.github.push", subject: "/sdk")));
+        Assert.False(await SelectsAsync(alone, Record("com.github.push", subject: "/spec")));
+        Assert.False(await SelectsAsync(alone, Record("com.github.push")));
+        Assert.Equal("(source = 'https://github.com/cloudevents') AND (type LIKE 'com.github.%')", combinedFilter!.Sql);
+        Assert.True(await SelectsAsync(combined, Record("com.github.push")));
+        Assert.False(await SelectsAsync(combined, Record("com.github.push", "https://github.com/other")));
+    }
+
+    [Fact]
+    public async Task A_Filter_That_CloudEvents_Sql_Cannot_Express_Should_Compile_Into_A_Runtime_Expression_As_Before()
+    {
+        // arrange - CloudEvents SQL cannot address an attribute whose name has a dash, nor express a backslash faithfully
+        var subscription = new CloudEventSubscription() { Filters = [Filter("""{ "not": { "exact": { "x-origin": "a\\b" } } }""")] };
+
+        // act
+        var filter = CloudEventSubscriptionFilter.Compile(subscription);
+
+        // assert
+        Assert.Equal(CloudEventFilterType.Expression, filter!.Type);
+        Assert.True(await SelectsAsync(subscription, Record("t")));
+        Assert.Throws<ProblemDetailsException>(() => CloudEventSubscriptionFilter.Compile(new() { Filters = [Filter("""{ "exact": { "x-origin": "a" } }"""), Filter("""{ "not": { "sql": "TRUE" } }""")] }));
+    }
+
     [Theory]
-    [InlineData("""{ "sql": "source LIKE '%cloudevents%'" }""", "'sql' filter dialect")]
+    [InlineData("""{ "sql": "source LIKE" }""", "not a valid CloudEvents SQL filter")]
+    [InlineData("""{ "sql": "1 + 1" }""", "must evaluate to a boolean")]
+    [InlineData("""{ "sql": "NOPE(type)" }""", "no function NOPE")]
+    [InlineData("""{ "sql": 42 }""", "must be a CloudEvents SQL expression")]
     [InlineData("""{ "regex": { "type": ".*" } }""", "'regex' filter dialect")]
     [InlineData("""{ "exact": { "type": "a" }, "prefix": { "type": "b" } }""", "single property")]
     [InlineData("""{ "exact": { } }""", "at least one attribute")]
@@ -161,6 +213,23 @@ public class CloudEventSubscriptionsTests
         Assert.Equal("order.placed", described.Filters.Single(f => f.ContainsKey("exact"))["exact"]!["type"]!.GetValue<string>());
         Assert.Equal("eu/", described.Filters.Single(f => f.ContainsKey("prefix"))["prefix"]!["subject"]!.GetValue<string>());
         Assert.Equal(0, described.Config![CloudEventSubscriptionManager.OffsetConfigKey]!.GetValue<long>());
+    }
+
+    [Fact]
+    public void A_CloudEvents_Sql_Filter_Should_Be_Described_With_The_Sql_Dialect()
+    {
+        // arrange
+        var resource = new Subscription()
+        {
+            Metadata = new() { Name = "orders" },
+            Spec = new() { Subscriber = new() { Endpoint = new Uri("https://subscriber.example.com/events") }, Filter = new() { Type = CloudEventFilterType.Sql, Sql = "type LIKE 'order.%'" } }
+        };
+
+        // act
+        var described = new CloudEventSubscriptionManager(Substitute.For<IResourceRepository>(), Neuroglia.Serialization.Json.JsonSerializer.Default).Describe(resource);
+
+        // assert
+        Assert.Equal("type LIKE 'order.%'", Assert.Single(described.Filters!)["sql"]!.GetValue<string>());
     }
 
     static readonly CloudEventSubscription Valid = new() { Sink = "https://subscriber.example.com/events", Protocol = "HTTP" };

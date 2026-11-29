@@ -31,5 +31,10 @@ public enum CloudEventFilterType
     /// Indicates an expression-based filter
     /// </summary>
     [EnumMember(Value = "expression")]
-    Expression = 2
+    Expression = 2,
+    /// <summary>
+    /// Indicates a filter written in the CloudEvents SQL expression language (CESQL)
+    /// </summary>
+    [EnumMember(Value = "sql")]
+    Sql = 3
 }
