@@ -151,6 +151,28 @@ jobs:
           if echo '{}' | kubectl create --raw "$base/skip?offset=1" -f - --as=$operator 2> conflict.txt; then echo "An event of a subscription that isn't faulted was skipped"; exit 1; fi
           cat conflict.txt
 
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Check the kubectl plugin
+        run: |
+          set -euo pipefail
+          # the plugin is published as it is released: a self-contained executable, which kubectl finds on the path
+          dotnet publish src/cli/CloudStreams.Kubectl -c Release -r linux-x64 --self-contained -p:PublishSingleFile=true -o "$RUNNER_TEMP/plugin"
+          export PATH="$RUNNER_TEMP/plugin:$PATH"
+          kubectl cloud-streams version
+          kubectl cloud-streams get subscriptions -n tenant-a | tee subscriptions.txt
+          grep -q '^orders ' subscriptions.txt
+          kubectl cloud-streams describe subscription orders -n tenant-a
+          kubectl cloud-streams suspend orders -n tenant-a
+          test "$(kubectl get subscription orders -n tenant-a -o jsonpath={.spec.suspended})" = "true"
+          kubectl cloud-streams resume orders -n tenant-a
+          kubectl cloud-streams events -n tenant-a --limit 3 | grep -q 'e2e-1'
+          # the subscription isn't faulted: there is nothing to skip
+          if kubectl cloud-streams skip orders -n tenant-a; then echo "An event of a subscription that isn't faulted was skipped"; exit 1; fi
+
       - name: Check that a change of the workload is rolled out
         run: |
           set -euo pipefail
