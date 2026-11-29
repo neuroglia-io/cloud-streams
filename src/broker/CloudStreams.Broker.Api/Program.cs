@@ -15,6 +15,9 @@ using CloudStreams.Broker.Application.Configuration;
 using CloudStreams.Broker.Application.Services;
 using CloudStreams.Core;
 using CloudStreams.Core.Api;
+using CloudStreams.Core.Api.Configuration;
+using CloudStreams.Core.Api.Services;
+using CloudStreams.Core.Application.Services;
 using CloudStreams.Core.Api.HealthChecks;
 using CloudStreams.Core.Application.Validation;
 using CloudStreams.Core.Resources;
@@ -51,6 +54,10 @@ builder.Services.AddSingleton<IBrokerMetrics, BrokerMetrics>();
 if (brokerOptions.Leases.Enabled) builder.Services.AddSingleton<ISubscriptionLeaseManager, RedisSubscriptionLeaseManager>();
 else builder.Services.AddSingleton<ISubscriptionLeaseManager, UnrestrictedSubscriptionLeaseManager>();
 builder.Services.AddCloudStreamsTransports(builder.Configuration);
+// in Kubernetes mode, what happens to the delivery of subscriptions is recorded as Kubernetes events, which 'kubectl describe subscription' lists
+builder.Services.AddSingleton<IResourceEventRecorder>(provider => provider.GetRequiredService<ResourceStoreOptions>().UsesKubernetes
+    ? ActivatorUtilities.CreateInstance<KubernetesEventRecorder>(provider, KubernetesEventRecorder.BrokerController)
+    : NullResourceEventRecorder.Instance);
 builder.Services.AddSingleton<SubscriptionManager>();
 builder.Services.AddSingleton<IResourceController<Subscription>>(provider => provider.GetRequiredService<SubscriptionManager>());
 builder.Services.AddHostedService(provider => provider.GetRequiredService<SubscriptionManager>());

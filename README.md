@@ -244,9 +244,9 @@ CloudStreams:
 ```
 
 **Workloads.** The operator deploys a gateway or a broker in the Kubernetes namespace of its resource, with objects named `<name>-gateway` or `<name>-broker`:
-- **Objects:** a deployment, a service, a pod disruption budget, an ingress for gateways that ask for one, a service account and its role binding, and a copy of the connection strings. They're owned by the resource: deleting the resource deletes them.
+- **Objects:** a deployment, a service, a pod disruption budget, the ingresses and HTTPRoutes gateways ask for, a service account and its role binding, and a copy of the connection strings. They're owned by the resource: deleting the resource deletes them.
 - **`spec.workload`:** sets the replicas, the resources, the node selector, tolerations, affinity and topology spread constraints, and the pods' labels and annotations. For gateways, `endpoints` serves and exposes their endpoints (see [Exposure](#exposure)). The image, the command, the environment and the service account can't be set there: whoever may edit a gateway could otherwise run any code with its rights.
-- **Status:** the operator reports `Ready`, `Progressing` and `Degraded` conditions, and the available replicas, which `kubectl get gateways` and the dashboard show, e.g. `kubectl wait --for=condition=Ready gateway/orders -n tenant-a`.
+- **Status:** the operator reports `Ready`, `Progressing` and `Degraded` conditions, and the available replicas, which `kubectl get gateways` and the dashboard show, e.g. `kubectl wait --for=condition=Ready gateway/orders -n tenant-a`. It records how they change as events (see *Events* below).
 - **External workloads:** a gateway or a broker that creates its own resource annotates it `cloud-streams.io/workload: external`, and the operator doesn't deploy it. The chart's API is one.
 
 ```yaml
@@ -259,8 +259,30 @@ spec:
   workload:
     replicas: 3
     resources: { requests: { cpu: 250m, memory: 256Mi } }
-    ingress: { hosts: [ orders.example.com ], tlsSecretName: orders-tls }
+    endpoints:
+      public:
+        ingress: { hosts: [ orders.example.com ], tlsSecretName: orders-tls }
 ```
+
+**Events.** The operator and the brokers record what happens to resources as Kubernetes events, `events.k8s.io/v1`, which `kubectl describe` and `kubectl events` list:
+
+| Recorded by | Of | Events |
+|---|---|---|
+| the operator, `cloud-streams.io/operator` | gateways and brokers | `Provisioned`, when it creates a declared one. `RollingOut`, for a new generation of the spec. `Ready`, and `NotReady` when it stops being ready other than for a rollout. `ApplyFailed`, at every failed attempt, and the other reasons of the `Degraded` condition, e.g. `ProgressDeadlineExceeded` |
+| the brokers, `cloud-streams.io/broker` | subscriptions | `SubscriberUnreachable` and `SubscriberReachable`. `Suspended`, `Faulted` and `Resumed`. `DeadLettered`, `DeadLetterFailed`, and `EventDropped` for a subscription without an offset |
+
+```text
+Events:
+  Type     Reason                 Age                From                     Message
+  ----     ------                 ----               ----                     -------
+  Warning  SubscriberUnreachable  3m                 cloud-streams.io/broker  Connection refused (unreachable.tenant-a.svc:80)
+  Warning  DeadLettered           2m (x41 over 3m)   cloud-streams.io/broker  Dead-lettered cloud events it failed to deliver, to the subscription's dead letters
+```
+
+- **Repeats:** the repeats of an event within 6 minutes are counted by the series of the first one, which is updated at most every 30 seconds. A `DeadLettered` event counts the dead letters of a subscription, which tell the cloud events apart.
+- **Rate limit:** an object records at most 25 new events at once, then one every 5 minutes. The others are dropped, and so are those that can't be written: events are a diagnostic, never a reason for a process to fail.
+- **Retention:** the API server deletes events after an hour by default (`--event-ttl`). Conditions, metrics and logs are the lasting record.
+- **Rights:** the operator and the brokers may create and patch events, a broker in its own namespace only. In Redis mode, none are recorded.
 
 **Admission webhook.** Resources written to Kubernetes directly, e.g. with `kubectl`, are validated by the validators of the API, and refused with the same errors:
 
@@ -289,7 +311,7 @@ Error from server: admission webhook "resources.cloud-streams.io" denied the req
 
 - **Operations that need the API:** skipping an event, replaying from an offset or a time, and resuming a faulted subscription aren't plain verbs. They're API calls, which the API authorizes with the roles of Cloud Streams.
 - **Field-level rights:** Kubernetes RBAC can't restrict the fields a user edits: the `operator` ClusterRole may edit subscriptions as a whole, whereas the API only lets an operator suspend, resume, replay and skip.
-- **Components:** each one has only the rights it needs. The API manages the resources of the namespaces it serves. A gateway reads and writes those of its own namespace, and a broker reads its subscriptions and writes their status. Both read the CRDs, the schemas and the namespaces across the cluster. The operator manages the workloads' objects, and may write, but not read, the secrets of other namespaces, since it copies the connection strings there.
+- **Components:** each one has only the rights it needs. The API manages the resources of the namespaces it serves. A gateway reads and writes those of its own namespace, and a broker reads its subscriptions, writes their status and records their events. Both read the CRDs, the schemas and the namespaces across the cluster. The operator manages the workloads' objects, and may write, but not read, the secrets of other namespaces, since it copies the connection strings there.
 
 **Secrets.** With the `kubernetes` secret provider, the secrets of a namespace of Cloud Streams are those of its Kubernetes namespace, labelled `cloud-streams.io/secret=true` (see [Transports](#transports)):
 - **Own secrets:** a gateway or a broker the operator deploys reads those of its own Kubernetes namespace, with no `cloud-streams.io/namespace` label needed: where a secret lives tells whose it is.

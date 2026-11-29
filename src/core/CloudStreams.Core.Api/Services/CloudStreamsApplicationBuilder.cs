@@ -137,6 +137,8 @@ public class CloudStreamsApplicationBuilder
         // a single process at a time monitors the health of each gateway and broker (see #180)
         this.Services.TryAddSingleton<IHealthMonitorLeaseManager, RedisHealthMonitorLeaseManager>();
         this.Services.AddSingleton<IPartitionIndex, RedisPartitionIndex>();
+        // resources have no events, unless the process records them, e.g. as Kubernetes events in Kubernetes mode
+        this.Services.TryAddSingleton<IResourceEventRecorder>(NullResourceEventRecorder.Instance);
         // the retention policy of the stream is applied at startup, and KurrentDB enforces it (see #206)
         var retention = new RetentionOptions();
         configuration.GetSection(RetentionOptions.ConfigurationSection).Bind(retention);

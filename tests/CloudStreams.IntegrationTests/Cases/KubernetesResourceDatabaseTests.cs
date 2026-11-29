@@ -14,6 +14,7 @@
 using CloudStreams.Core;
 using CloudStreams.Core.Api.Configuration;
 using CloudStreams.Core.Api.Services;
+using CloudStreams.Core.Application.Services;
 using CloudStreams.Core.Resources;
 using CloudStreams.Operator.Services;
 using Json.Patch;
@@ -492,6 +493,93 @@ public sealed class KubernetesResourceDatabaseTests(KubernetesResourceDatabaseTe
         Assert.Equal(["1", "2"], first.GetAllElements().Select(e => e.Attribute("id")!.Value).Order());
         var secret = await this._kubernetes.CoreV1.ReadNamespacedSecretAsync(KubernetesXmlRepository.SecretName, KubernetesDefaultNamespace);
         Assert.Equal(["key-1.xml", "key-2.xml"], secret.Data.Keys.Order());
+    }
+
+    async Task<string> GetUidAsync(Subscription subscription)
+    {
+        var stored = JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(await this._kubernetes.CustomObjects.GetNamespacedCustomObjectAsync(Group, Version, KubernetesDefaultNamespace, Plural, subscription.GetName())))!;
+        return stored["metadata"]!["uid"]!.GetValue<string>();
+    }
+
+    /// <summary>
+    /// Lists the events of the specified subscription as <c>kubectl describe</c> does: through the core API, by the unique identifier of their object
+    /// </summary>
+    async Task<IList<Corev1Event>> ListEventsAsync(Subscription subscription) =>
+        (await this._kubernetes.CoreV1.ListNamespacedEventAsync(KubernetesDefaultNamespace, fieldSelector: $"involvedObject.uid={await this.GetUidAsync(subscription)}")).Items;
+
+    KubernetesEventRecorder NewRecorder(TimeProvider? clock = null) => new(NullLogger<KubernetesEventRecorder>.Instance, this._kubernetes, new KubernetesResourceStoreOptions() { DefaultNamespace = KubernetesDefaultNamespace },
+        KubernetesEventRecorder.BrokerController, clock, "broker-0");
+
+    [Fact]
+    public async Task The_Events_Of_A_Resource_Should_Be_Listed_With_It_And_Their_Repeats_Counted()
+    {
+        // arrange
+        var subscription = await this.CreateAsync();
+        var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
+        var recorder = NewRecorder(clock);
+        // its unique identifier isn't known: the recorder reads it
+        var regarding = new V1ObjectReference() { ApiVersion = subscription.ApiVersion, Kind = subscription.Kind, Name = subscription.GetName(), NamespaceProperty = KubernetesDefaultNamespace };
+        KubernetesEventOccurrence Unreachable(string note) => new(regarding, Plural, ResourceEventType.Warning, "SubscriberUnreachable", "Deliver", note);
+
+        // act - the first event is repeated twice, the second time after the interval at which repeats are written
+        await recorder.RecordAsync(Unreachable("503 Service Unavailable"));
+        await recorder.RecordAsync(Unreachable("503 Service Unavailable"));
+        clock.Advance(KubernetesEventRecorder.SeriesUpdateInterval);
+        await recorder.RecordAsync(Unreachable("503 Service Unavailable"));
+        await recorder.RecordAsync(Unreachable("504 Gateway Timeout"));
+        // the recorder of the API's resources maps the 'default' namespace of Cloud Streams to its Kubernetes namespace, and writes what it records before it's disposed
+        recorder.Record(subscription, ResourceEventType.Normal, "Suspended", "Suspend", "The delivery of cloud events is suspended");
+        await recorder.DisposeAsync();
+
+        // assert
+        var events = await this.ListEventsAsync(subscription);
+        Assert.Equal(3, events.Count);
+        var repeated = Assert.Single(events, e => e.Message == "503 Service Unavailable");
+        Assert.Equal(("Warning", "SubscriberUnreachable", "Deliver"), (repeated.Type, repeated.Reason, repeated.Action));
+        Assert.Equal((KubernetesEventRecorder.BrokerController, "broker-0"), (repeated.ReportingComponent, repeated.ReportingInstance));
+        Assert.Equal(3, repeated.Series?.Count);
+        Assert.Null(Assert.Single(events, e => e.Message == "504 Gateway Timeout").Series);
+        Assert.Equal("Normal", Assert.Single(events, e => e.Reason == "Suspended").Type);
+    }
+
+    [Fact]
+    public async Task The_New_Events_Of_A_Resource_Should_Be_Rate_Limited()
+    {
+        // arrange
+        var subscription = await this.CreateAsync();
+        var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
+        await using var recorder = NewRecorder(clock);
+        var regarding = new V1ObjectReference() { ApiVersion = subscription.ApiVersion, Kind = subscription.Kind, Name = subscription.GetName(), NamespaceProperty = KubernetesDefaultNamespace, Uid = await this.GetUidAsync(subscription) };
+        KubernetesEventOccurrence Faulted(int attempt) => new(regarding, Plural, ResourceEventType.Warning, "Faulted", "Deliver", $"Failure {attempt}");
+
+        // act - an object that fails in a new way every time records its burst, and one more event once a token is refilled
+        for (var attempt = 0; attempt < KubernetesEventRecorder.Burst + 5; attempt++) await recorder.RecordAsync(Faulted(attempt));
+        clock.Advance(KubernetesEventRecorder.RefillInterval);
+        await recorder.RecordAsync(Faulted(100));
+        await recorder.RecordAsync(Faulted(101));
+        // the events of an object that doesn't exist aren't recorded, without failing
+        await recorder.RecordAsync(new(new V1ObjectReference() { ApiVersion = subscription.ApiVersion, Kind = subscription.Kind, Name = "missing", NamespaceProperty = KubernetesDefaultNamespace }, Plural, ResourceEventType.Warning, "Faulted", "Deliver", "Failure"));
+
+        // assert
+        var events = await this.ListEventsAsync(subscription);
+        Assert.Equal(KubernetesEventRecorder.Burst + 1, events.Count);
+        Assert.Contains(events, e => e.Message == "Failure 100");
+        Assert.DoesNotContain(events, e => e.Message == "Failure 101");
+    }
+
+    /// <summary>
+    /// Represents a <see cref="TimeProvider"/> whose time only changes when a test advances it
+    /// </summary>
+    sealed class ManualTimeProvider(DateTimeOffset now)
+        : TimeProvider
+    {
+
+        DateTimeOffset _now = now;
+
+        public override DateTimeOffset GetUtcNow() => this._now;
+
+        public void Advance(TimeSpan duration) => this._now += duration;
+
     }
 
 }

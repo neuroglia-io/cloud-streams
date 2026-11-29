@@ -129,6 +129,35 @@ jobs:
           timeout 300 bash -c 'until [ "$(kubectl get gateway orders -n tenant-a -o jsonpath={.status.availableReplicas})" = "2" ]; do sleep 2; done'
           kubectl wait --for=condition=Ready gateway/orders -n tenant-a --timeout=1m
 
+      - name: Check that the operator and the brokers record Kubernetes events
+        run: |
+          set -euo pipefail
+          # the operator reports the gateway it created, its rollouts and when it's ready
+          for reason in Provisioned RollingOut Ready; do
+            timeout 60 bash -c "until [ -n \"\$(kubectl get events -n tenant-a --field-selector involvedObject.kind=Gateway,involvedObject.name=orders,reason=$reason,reportingComponent=cloud-streams.io/operator -o name)\" ]; do sleep 2; done" \
+              || { kubectl get events -n tenant-a; echo "the operator didn't record the '$reason' event of the gateway"; exit 1; }
+          done
+          # the broker reports a subscriber it can't reach, and a subscription suspended
+          kubectl apply -f - <<EOF
+          apiVersion: cloud-streams.io/v1
+          kind: Subscription
+          metadata:
+            name: unreachable
+            namespace: tenant-a
+          spec:
+            subscriber:
+              endpoint: http://unreachable.tenant-a.svc/events
+            stream:
+              offset: 0
+          EOF
+          timeout 120 bash -c 'until [ -n "$(kubectl get events -n tenant-a --field-selector involvedObject.name=unreachable,reason=SubscriberUnreachable,reportingComponent=cloud-streams.io/broker -o name)" ]; do sleep 2; done' \
+            || { kubectl get events -n tenant-a; echo "the broker didn't record that the subscriber is unreachable"; exit 1; }
+          kubectl patch subscription unreachable -n tenant-a --type merge -p '{"spec":{"suspended":true}}'
+          timeout 60 bash -c 'until [ -n "$(kubectl get events -n tenant-a --field-selector involvedObject.name=unreachable,reason=Suspended -o name)" ]; do sleep 2; done' \
+            || { kubectl get events -n tenant-a; echo "the broker didn't record that the subscription is suspended"; exit 1; }
+          kubectl describe subscription unreachable -n tenant-a
+          kubectl delete subscription unreachable -n tenant-a
+
       - name: Check that deliveries authenticate with the secrets of their namespace, and the shared ones
         run: |
           set -euo pipefail
@@ -188,6 +217,7 @@ jobs:
         run: |
           kubectl get all,gateways,brokers,subscriptions -A || true
           kubectl describe gateways,brokers -A || true
+          kubectl get events -A --sort-by=.lastTimestamp || true
           # 'kubectl logs' reads one namespace at a time: the pods of each component are listed across namespaces first
           for selector in app.kubernetes.io/component=operator app.kubernetes.io/component=gateway app.kubernetes.io/component=broker; do
             kubectl get pods -A -l $selector -o jsonpath='{range .items[*]}{.metadata.namespace} {.metadata.name}{"\n"}{end}' | while read -r namespace pod; do

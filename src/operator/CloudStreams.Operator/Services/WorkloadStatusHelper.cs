@@ -79,6 +79,40 @@ public static class WorkloadStatusHelper
     }
 
     /// <summary>
+    /// Gets the events that describe how the conditions of a workload have changed, which are recorded as Kubernetes events of its resource
+    /// </summary>
+    /// <param name="previous">The conditions the resource reported</param>
+    /// <param name="current">The conditions of the workload</param>
+    /// <param name="failure">The reason why the workload could not be applied, if it could not. Every failure is recorded, and the repeats of a failure are counted</param>
+    /// <returns>The events of the change, if any</returns>
+    public static List<(string Type, string Reason, string Action, string Note)> GetEvents(IReadOnlyList<ResourceCondition> previous, IReadOnlyList<ResourceCondition> current, string? failure)
+    {
+        ArgumentNullException.ThrowIfNull(previous);
+        ArgumentNullException.ThrowIfNull(current);
+        const string action = "Reconcile";
+        var events = new List<(string Type, string Reason, string Action, string Note)>();
+        if (!string.IsNullOrWhiteSpace(failure))
+        {
+            events.Add((ResourceEventType.Warning, "ApplyFailed", action, failure));
+            return events;
+        }
+        ResourceCondition? Previous(string type) => previous.FirstOrDefault(c => c.Type == type);
+        ResourceCondition? Current(string type) => current.FirstOrDefault(c => c.Type == type);
+        static bool Holds(ResourceCondition? condition) => condition?.Status == ResourceConditionStatus.True;
+        // a rollout is that of a new generation: a replica lost and replaced is reported by the Ready condition instead
+        if (Current(ResourceConditionType.Progressing) is { Reason: "RollingOut" } progressing && Holds(progressing) && Previous(ResourceConditionType.Progressing)?.ObservedGeneration != progressing.ObservedGeneration)
+            events.Add((ResourceEventType.Normal, "RollingOut", action, $"Rolling out the workload of generation {progressing.ObservedGeneration}"));
+        var ready = Current(ResourceConditionType.Ready);
+        var wasReady = Holds(Previous(ResourceConditionType.Ready));
+        if (Holds(ready) && !wasReady) events.Add((ResourceEventType.Normal, "Ready", action, ready!.Message ?? "The workload is ready"));
+        // a workload isn't ready while it rolls out a new generation, which is expected: only a workload that stops being ready otherwise is reported
+        else if (ready != null && !Holds(ready) && wasReady && !events.Any(e => e.Reason == "RollingOut")) events.Add((ResourceEventType.Warning, "NotReady", action, ready.Message ?? "The workload is not ready"));
+        if (Current(ResourceConditionType.Degraded) is { } degraded && Holds(degraded) && (Previous(ResourceConditionType.Degraded) is not { } wasDegraded || !Holds(wasDegraded) || wasDegraded.Reason != degraded.Reason))
+            events.Add((ResourceEventType.Warning, degraded.Reason ?? "Degraded", action, degraded.Message ?? "The workload is degraded"));
+        return events;
+    }
+
+    /// <summary>
     /// Determines whether the specified conditions differ from the ones the resource reports, ignoring their transition times
     /// </summary>
     /// <param name="resource">The resource whose reported conditions to compare</param>

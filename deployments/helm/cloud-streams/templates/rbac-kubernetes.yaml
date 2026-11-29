@@ -105,6 +105,10 @@ rules:
   - apiGroups: [ cloud-streams.io ]
     resources: [ brokers/status ]
     verbs: [ get, update, patch ]
+  # the Kubernetes events of the subscriptions, which report how their delivery changes, e.g. a subscriber unreachable or cloud events dead-lettered
+  - apiGroups: [ events.k8s.io ]
+    resources: [ events ]
+    verbs: [ create, patch ]
   # the leases of the health monitors of the gateways and brokers of the namespace
   - apiGroups: [ coordination.k8s.io ]
     resources: [ leases ]
@@ -279,6 +283,10 @@ rules:
   - apiGroups: [ gateway.networking.k8s.io ]
     resources: [ httproutes ]
     verbs: [ get, create, patch, delete ]
+  # the Kubernetes events of the gateways and brokers, which report how their workloads change
+  - apiGroups: [ events.k8s.io ]
+    resources: [ events ]
+    verbs: [ create, patch ]
   - apiGroups: [ rbac.authorization.k8s.io ]
     resources: [ rolebindings ]
     verbs: [ get, create, patch, update, delete ]

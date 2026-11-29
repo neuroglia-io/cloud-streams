@@ -93,10 +93,13 @@ public class SubscriptionHandler
     /// <param name="options">The service used to access the current <see cref="BrokerOptions"/></param>
     /// <param name="subscription">The <see cref="Core.Resources.Subscription"/> to dispatch <see cref="CloudEvent"/>s to</param>
     /// <param name="delivery">The service used to deliver cloud events to endpoints and sinks, over any transport, authenticated as configured (see #218). A client that only delivers to unauthenticated HTTP endpoints is used if not set</param>
+    /// <param name="events">The service used to record the events of the subscription, e.g. as Kubernetes events in Kubernetes mode. None are recorded if not set</param>
     public SubscriptionHandler(ILoggerFactory loggerFactory, IHostApplicationLifetime hostApplicationLifetime, IJsonSerializer serializer, ICloudEventStore cloudEventStore, IResourceRepository resourceRepository, IResourceController<Subscription> subscriptionController,
-        IResourceMonitor<Core.Resources.Broker> broker, IExpressionEvaluator expressionEvaluator, IEnumerable<IValidator<CloudEvent>> cloudEventValidators, HttpClient httpClient, IBrokerMetrics metrics, IDeadLetterStore deadLetters, IOptions<BrokerOptions> options, Subscription subscription, CloudEventDeliveryClient? delivery = null)
+        IResourceMonitor<Core.Resources.Broker> broker, IExpressionEvaluator expressionEvaluator, IEnumerable<IValidator<CloudEvent>> cloudEventValidators, HttpClient httpClient, IBrokerMetrics metrics, IDeadLetterStore deadLetters, IOptions<BrokerOptions> options, Subscription subscription, CloudEventDeliveryClient? delivery = null,
+        IResourceEventRecorder? events = null)
     {
         this.DeadLetters = deadLetters;
+        this.Events = events ?? NullResourceEventRecorder.Instance;
         this.Pipeline = new(expressionEvaluator, cloudEventValidators, httpClient, serializer);
         this.Client = delivery ?? new(httpClient);
         this.Logger = loggerFactory.CreateLogger(this.GetType());
@@ -115,7 +118,7 @@ public class SubscriptionHandler
         this.Options = options.Value;
         this.Subscription = subscription;
         this.Acknowledgements = new(delta => this.Metrics.AddPendingAcknowledgements(this.Subscription.GetQualifiedName(), this.GetStreamName(), delta), this.OnAcknowledgementTimeoutAsync);
-        this.StatusReporter = new(resourceRepository, this.Logger, subscription);
+        this.StatusReporter = new(resourceRepository, this.Logger, subscription, this.Events);
         this.DefaultRetryPolicy = this.Broker.Resource.Spec.Dispatch?.RetryPolicy ?? new HttpClientRetryPolicy();
         this._applicationStoppingRegistration = hostApplicationLifetime.ApplicationStopping.Register(this.OnApplicationStopping);
     }
@@ -189,6 +192,11 @@ public class SubscriptionHandler
     /// Gets the service used to store the cloud events the subscription fails to deliver
     /// </summary>
     protected IDeadLetterStore DeadLetters { get; }
+
+    /// <summary>
+    /// Gets the service used to record the events of the subscription
+    /// </summary>
+    protected IResourceEventRecorder Events { get; }
 
     /// <summary>
     /// Gets the pipeline that filters, mutates and validates the records the subscription consumes
@@ -835,11 +843,13 @@ public class SubscriptionHandler
                     return true;
                 }
                 this.Logger.LogError(deadLetterFailure, "Failed to dead-letter the cloud event at offset '{offset}' of subscription '{subscription}'", offset, this.Subscription.GetQualifiedName());
+                this.Events.Record(this.Subscription, ResourceEventType.Warning, "DeadLetterFailed", "DeadLetter", $"Failed to dead-letter a cloud event it failed to deliver: {deadLetterFailure.Message}");
                 failure = new HttpRequestException($"{ex.Message}. The cloud event could not be dead-lettered either: {deadLetterFailure.Message}", ex);
             }
             if (this.Subscription.Spec.Stream == null)
             {
                 this.Logger.LogWarning("Dropped the cloud event at offset '{offset}' of subscription '{subscription}', which does not track a stream offset: {reason}", offset, this.Subscription.GetQualifiedName(), failure.Message);
+                this.Events.Record(this.Subscription, ResourceEventType.Warning, "EventDropped", "Deliver", "Dropped cloud events it failed to deliver: the subscription doesn't track a stream offset, which it could resume from, and couldn't dead-letter them");
                 this.SubscriptionOutOfSync = false;
             }
             else await this.OnSubscriptionErrorAsync(failure, offset).ConfigureAwait(false);
@@ -872,6 +882,10 @@ public class SubscriptionHandler
         else await this.SendDeadLetterAsync(DeliveryTarget.Of(policy, this.Subscription.GetNamespace()), deadLetter).ConfigureAwait(false);
         this.Metrics.IncrementTotalDeadLetters(this.Subscription.GetQualifiedName(), this.GetStreamName());
         this.Logger.LogWarning("Dead-lettered the cloud event at offset '{offset}' of subscription '{subscription}': {reason}", offset, this.Subscription.GetQualifiedName(), reason.Message);
+        // the note doesn't name the cloud event, so that the dead letters of a subscription are counted by a single event: the dead letters themselves tell them apart
+        this.Events.Record(this.Subscription, ResourceEventType.Warning, "DeadLettered", "DeadLetter", policy.IsForwarded
+            ? $"Dead-lettered cloud events it failed to deliver, to {DeliveryTarget.Of(policy, this.Subscription.GetNamespace())}"
+            : "Dead-lettered cloud events it failed to deliver, to the subscription's dead letters");
     }
 
     /// <summary>

@@ -21,13 +21,14 @@ namespace CloudStreams.Broker.Application.Services.Delivery;
 /// <param name="repository">The service used to manage resources</param>
 /// <param name="logger">The service used to perform logging</param>
 /// <param name="subscription">The subscription to report the status of</param>
+/// <param name="events">The service used to record the events of the subscription, which its status changes are reported as. None are recorded if not set</param>
 /// <remarks>
 /// A patch is computed against the latest known version of the subscription, which is the result of the last patch or the last update reported by the resource
 /// watch, and only applies if the subscription is still at that version. Other writers, such as the gateway's acknowledgement endpoint, the dashboard or another
 /// broker replica, patch the same status: when one of them has changed it in the meantime, the subscription is read again and the change is applied to its current
 /// state, so that no update overwrites another (see #161)
 /// </remarks>
-public class SubscriptionStatusReporter(IResourceRepository repository, ILogger logger, Subscription subscription)
+public class SubscriptionStatusReporter(IResourceRepository repository, ILogger logger, Subscription subscription, IResourceEventRecorder? events = null)
 {
 
     /// <summary>
@@ -73,6 +74,7 @@ public class SubscriptionStatusReporter(IResourceRepository repository, ILogger 
             {
                 var patched = await repository.PatchStatusAsync<Subscription>(new Patch(PatchType.JsonPatch, patch), original.GetName(), original.GetNamespace(), original.Metadata.ResourceVersion, false, cancellationToken).ConfigureAwait(false);
                 if (patched != null) this.Latest = patched;
+                if (events != null) foreach (var (type, reason, action, note) in GetEvents(original, resource)) events.Record(resource, type, reason, action, note);
                 return true;
             }
             catch (ProblemDetailsException ex) when (ex.Problem.Status == (int)HttpStatusCode.NotModified)
@@ -87,6 +89,34 @@ public class SubscriptionStatusReporter(IResourceRepository repository, ILogger 
                 this.Latest = original;
             }
         }
+    }
+
+    /// <summary>
+    /// Gets the events that describe how the status of a subscription has changed: its delivery suspended, faulted or resumed, and its subscriber unreachable or reachable
+    /// again
+    /// </summary>
+    /// <param name="before">The subscription before the change</param>
+    /// <param name="after">The subscription after the change</param>
+    /// <returns>The events of the change, if any</returns>
+    public static List<(string Type, string Reason, string Action, string Note)> GetEvents(Subscription before, Subscription after)
+    {
+        ArgumentNullException.ThrowIfNull(before);
+        ArgumentNullException.ThrowIfNull(after);
+        var events = new List<(string Type, string Reason, string Action, string Note)>();
+        var phase = (Before: before.Status?.Phase, After: after.Status?.Phase);
+        var fault = (Before: before.Status?.Stream?.Fault, After: after.Status?.Stream?.Fault);
+        var subscriber = (Before: before.Status?.Subscriber?.State, After: after.Status?.Subscriber?.State);
+        if (phase.After == SubscriptionStatusPhase.Suspended && phase.Before != SubscriptionStatusPhase.Suspended)
+            events.Add((ResourceEventType.Normal, "Suspended", "Suspend", "The delivery of cloud events is suspended"));
+        if (fault.After != null && fault.Before == null)
+            events.Add((ResourceEventType.Warning, "Faulted", "Deliver", fault.After.Detail ?? fault.After.Title ?? "The delivery of cloud events has stopped"));
+        if ((phase.Before == SubscriptionStatusPhase.Suspended && phase.After == SubscriptionStatusPhase.Active && fault.After == null) || (fault.Before != null && fault.After == null && phase.After != SubscriptionStatusPhase.Suspended))
+            events.Add((ResourceEventType.Normal, "Resumed", "Resume", "The delivery of cloud events has resumed"));
+        if (subscriber.After == SubscriberState.Unreachable && subscriber.Before != SubscriberState.Unreachable)
+            events.Add((ResourceEventType.Warning, "SubscriberUnreachable", "Deliver", after.Status!.Subscriber!.Reason ?? "The subscriber is unreachable"));
+        if (subscriber.After == SubscriberState.Reachable && subscriber.Before == SubscriberState.Unreachable)
+            events.Add((ResourceEventType.Normal, "SubscriberReachable", "Deliver", "The subscriber is reachable again"));
+        return events;
     }
 
     /// <summary>

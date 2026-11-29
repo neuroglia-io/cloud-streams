@@ -13,6 +13,7 @@
 
 global using CloudStreams.Core;
 global using CloudStreams.Core.Resources;
+global using CloudStreams.Core.Application.Services;
 global using CloudStreams.Operator.Configuration;
 global using CloudStreams.Operator.Services;
 global using k8s;

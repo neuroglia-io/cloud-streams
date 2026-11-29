@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using CloudStreams.Core.Api.Services;
 using k8s.Autorest;
 using Neuroglia.Serialization;
 using System.Collections.Concurrent;
@@ -28,7 +29,9 @@ namespace CloudStreams.Operator.Services;
 /// <param name="factory">The service used to build the objects of workloads</param>
 /// <param name="options">The options of the operator</param>
 /// <param name="definitions">The service that installs the CustomResourceDefinitions, which the statuses are only written once it has</param>
-public class WorkloadReconciler(ILogger<WorkloadReconciler> logger, OperatorLeadership leadership, IKubernetes kubernetes, IJsonSerializer serializer, WorkloadFactory factory, IOptions<OperatorOptions> options, CustomResourceDefinitionInstaller definitions)
+/// <param name="events">The service used to record the Kubernetes events of gateways and brokers, which report how their workloads change</param>
+public class WorkloadReconciler(ILogger<WorkloadReconciler> logger, OperatorLeadership leadership, IKubernetes kubernetes, IJsonSerializer serializer, WorkloadFactory factory, IOptions<OperatorOptions> options, CustomResourceDefinitionInstaller definitions,
+    KubernetesEventRecorder events)
     : LeaderService(logger, leadership)
 {
 
@@ -212,6 +215,8 @@ public class WorkloadReconciler(ILogger<WorkloadReconciler> logger, OperatorLead
             this.Logger.LogError(ex, "Failed to apply the workload of the {kind} '{name}' of the namespace '{namespace}'", kind.Component, name, @namespace);
         }
         var conditions = WorkloadStatusHelper.GetConditions(resource, deployment, failure, DateTimeOffset.UtcNow);
+        var regarding = new V1ObjectReference() { ApiVersion = $"{CloudStreamsDefaults.ResourceGroup}/{Version}", Kind = kind.Kind, Name = name, NamespaceProperty = @namespace, Uid = string.IsNullOrEmpty(resource.Uid) ? null : resource.Uid };
+        foreach (var (type, reason, action, note) in WorkloadStatusHelper.GetEvents(resource.Conditions, conditions, failure)) events.Record(new(regarding, kind.Plural, type, reason, action, note));
         var available = deployment?.Status?.AvailableReplicas ?? (failure == null ? 0 : resource.AvailableReplicas);
         if (WorkloadStatusHelper.HasChanged(resource, conditions, available))
         {

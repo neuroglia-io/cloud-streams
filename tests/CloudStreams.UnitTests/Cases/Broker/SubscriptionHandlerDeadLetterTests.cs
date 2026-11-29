@@ -155,4 +155,49 @@ public class SubscriptionHandlerDeadLetterTests
         Assert.Empty(context.DeadLetters.All);
     }
 
+    [Fact]
+    public async Task Dead_Letters_Should_Be_Recorded_As_A_Single_Event_Of_The_Subscription()
+    {
+        // arrange
+        await using var context = await BrokerTestContext.CreateAsync(StubHttpMessageHandler.AlwaysResponds(HttpStatusCode.BadRequest), configureSubscription: s =>
+        {
+            s.Spec.Subscriber.RetryPolicy = Policy(0);
+            s.Spec.DeadLetter = new();
+        });
+
+        // act
+        await context.Handler.DispatchRecordAsync(BrokerTestContext.CreateRecord(41)).WaitAsync(TimeSpan.FromSeconds(5));
+        await context.Handler.DispatchRecordAsync(BrokerTestContext.CreateRecord(42)).WaitAsync(TimeSpan.FromSeconds(5));
+
+        // assert - the subscriber is reported unreachable once, and both dead letters are the same event, which the recorder counts as repeats
+        Assert.Equal(1, context.Events.Reasons.Count(r => r == "SubscriberUnreachable"));
+        var deadLettered = context.Events.All.Where(e => e.Reason == "DeadLettered").ToList();
+        Assert.Equal(2, deadLettered.Count);
+        Assert.All(deadLettered, e => Assert.Equal(ResourceEventType.Warning, e.Type));
+        Assert.Single(deadLettered.Select(e => e.Note).Distinct());
+        Assert.DoesNotContain("41", deadLettered[0].Note);
+    }
+
+    [Fact]
+    public async Task An_Event_That_Cannot_Be_Dead_Lettered_Should_Be_Recorded_With_The_Fault_Of_The_Subscription()
+    {
+        // arrange
+        await using var context = await BrokerTestContext.CreateAsync(StubHttpMessageHandler.AlwaysResponds(HttpStatusCode.BadRequest), configureSubscription: s =>
+        {
+            s.Spec.Subscriber.RetryPolicy = Policy(0);
+            s.Spec.DeadLetter = new();
+        });
+        context.DeadLetters.Failure = new InvalidOperationException("the event store is unavailable");
+
+        // act
+        await context.Handler.DispatchRecordAsync(BrokerTestContext.CreateRecord(41)).WaitAsync(TimeSpan.FromSeconds(5));
+
+        // assert
+        Assert.Contains(context.Events.All, e => e.Reason == "DeadLetterFailed" && e.Note.Contains("the event store is unavailable"));
+        var faulted = Assert.Single(context.Events.All, e => e.Reason == "Faulted");
+        Assert.Equal(ResourceEventType.Warning, faulted.Type);
+        Assert.Contains("could not be dead-lettered either", faulted.Note);
+        Assert.Equal("test-subscription", faulted.Resource);
+    }
+
 }
