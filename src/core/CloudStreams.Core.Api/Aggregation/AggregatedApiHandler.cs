@@ -250,6 +250,8 @@ public class AggregatedApiHandler(IFrontProxyAuthenticator authenticator, IAcces
                 if (body["deadLetter"] is JsonValue deadLetter) return await mediator.ExecuteAsync(new RedeliverDeadLetterCommand(name, deadLetter.GetValue<ulong>(), @namespace), cancellationToken).ConfigureAwait(false);
                 var redelivery = serializer.Deserialize<CloudEventRedeliveryRequest>(body.ToJsonString()) ?? throw new FormatException("The body must describe the cloud event to redeliver");
                 return await mediator.ExecuteAsync(new RedeliverCloudEventCommand(name, redelivery, @namespace), cancellationToken).ConfigureAwait(false);
+            case "trace":
+                return await mediator.ExecuteAsync(new TraceCloudEventQuery(name, query["source"], @namespace, string.IsNullOrWhiteSpace(query["maxScanned"]) ? null : ulong.Parse(query["maxScanned"]!, System.Globalization.CultureInfo.InvariantCulture)), cancellationToken).ConfigureAwait(false);
             case null when request.Resource.Resource == "cloudevents":
                 var options = new StreamReadOptions(ParseDirection(query["direction"], StreamReadDirection.Forwards), ParseLong(query["offset"]), ParseLength(query["length"]), StreamReadOutputFormat.Record);
                 if (!string.IsNullOrWhiteSpace(query["partitionType"]) || !string.IsNullOrWhiteSpace(query["partitionId"]))

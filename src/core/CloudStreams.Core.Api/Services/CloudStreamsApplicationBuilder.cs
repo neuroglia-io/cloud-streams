@@ -73,6 +73,8 @@ public class CloudStreamsApplicationBuilder
         this.Services = services;
         this.Logging = logging;
         this.Services.Configure<OutboundRequestOptions>(configuration.GetSection(OutboundRequestOptions.ConfigurationSection));
+        // links the traces of cloud events to the tracing backend their spans are exported to, e.g. in the trace of a cloud event
+        this.Services.Configure<TracingOptions>(configuration.GetSection(TracingOptions.ConfigurationSection));
         this.Services.AddSingleton<OutboundRequestPolicy>();
         // the default client sends the requests resources configure (deliveries, mutation webhooks, health checks): their destinations are subject to the outbound policy (see #148)
         this.Services.AddHttpClient(Microsoft.Extensions.Options.Options.DefaultName).ConfigurePrimaryHttpMessageHandler(provider => new SocketsHttpHandler() { ConnectCallback = provider.GetRequiredService<OutboundRequestPolicy>().ConnectAsync, PooledConnectionLifetime = TimeSpan.FromMinutes(5) });

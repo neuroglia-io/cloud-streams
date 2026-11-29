@@ -44,7 +44,8 @@ public static class AggregatedApiDefaults
     /// <summary>
     /// Gets the resources the aggregated API serves. The subresources of subscriptions are served under
     /// <c>/apis/subresources.cloud-streams.io/v1/namespaces/{namespace}/subscriptions/{name}/{subresource}</c>, and the cloud events of a namespace under
-    /// <c>/apis/subresources.cloud-streams.io/v1/namespaces/{namespace}/cloudevents</c>
+    /// <c>/apis/subresources.cloud-streams.io/v1/namespaces/{namespace}/cloudevents</c>, and the trace of one of them, by its id, under
+    /// <c>/apis/subresources.cloud-streams.io/v1/namespaces/{namespace}/cloudevents/{id}/trace</c>
     /// </summary>
     public static IReadOnlyList<AggregatedApiResource> Resources { get; } =
     [
@@ -55,7 +56,8 @@ public static class AggregatedApiDefaults
         new("subscriptions", "skip", HttpMethods.Post, "create", "Subscription"),
         new("subscriptions", "replay", HttpMethods.Post, "create", "Subscription"),
         new("subscriptions", "redeliver", HttpMethods.Post, "create", "CloudEventRedelivery"),
-        new("cloudevents", null, HttpMethods.Get, "get", "CloudEvent")
+        new("cloudevents", null, HttpMethods.Get, "get", "CloudEvent"),
+        new("cloudevents", "trace", HttpMethods.Get, "get", "CloudEventTrace")
     ];
 
     /// <summary>

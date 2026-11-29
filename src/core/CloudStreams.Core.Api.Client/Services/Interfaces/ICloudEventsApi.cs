@@ -41,6 +41,16 @@ public interface ICloudEventsApi
     Task<CloudEventSearchResult> SearchAsync(CloudEventSearchOptions options, string? @namespace = null, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Traces a recorded cloud event: how it was ingested, and what happened to it for every subscription of its namespace
+    /// </summary>
+    /// <param name="id">The id of the cloud event to trace</param>
+    /// <param name="source">The source of the cloud event, if any, which tells it apart from cloud events of other sources with the same id</param>
+    /// <param name="namespace">The namespace of the cloud event, if any. Defaults to <c>default</c></param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
+    /// <returns>The trace of the cloud event</returns>
+    Task<CloudEventTrace> TraceAsync(string id, string? source = null, string? @namespace = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Publishes the specified cloud event, as the calling user, through the gateway's admission pipeline
     /// </summary>
     /// <param name="e">The cloud event to publish</param>
