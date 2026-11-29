@@ -151,6 +151,19 @@ public class AggregatedApiClient(KubernetesConnection connection)
     }
 
     /// <summary>
+    /// Gets the AsyncAPI document that describes the gateways and the subscriptions of the specified namespace
+    /// </summary>
+    /// <param name="namespace">The namespace to describe</param>
+    /// <param name="gateway">The name of the only gateway to describe, if any</param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
+    /// <returns>The AsyncAPI document</returns>
+    public virtual Task<JsonNode?> GetAsyncApiDocumentAsync(string @namespace, string? gateway, CancellationToken cancellationToken = default)
+    {
+        var query = string.IsNullOrWhiteSpace(gateway) ? string.Empty : $"?gateway={Uri.EscapeDataString(gateway)}";
+        return this.SendAsync(HttpMethod.Get, $"{BasePath}/namespaces/{Uri.EscapeDataString(@namespace)}/asyncapi{query}", null, cancellationToken);
+    }
+
+    /// <summary>
     /// Determines whether the Cloud Streams aggregated API is installed, by requesting its discovery document. The result is cached
     /// </summary>
     /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>

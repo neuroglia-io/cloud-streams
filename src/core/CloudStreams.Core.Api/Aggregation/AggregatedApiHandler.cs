@@ -14,6 +14,7 @@
 using CloudStreams.Core.Api.Services;
 using CloudStreams.Core.Application;
 using CloudStreams.Core.Application.Commands.Subscriptions;
+using CloudStreams.Core.Application.Queries.Gateways;
 using CloudStreams.Core.Application.Queries.Streams;
 using CloudStreams.Core.Application.Queries.Subscriptions;
 using Neuroglia.Data.Infrastructure.EventSourcing;
@@ -154,6 +155,9 @@ public class AggregatedApiHandler(IFrontProxyAuthenticator authenticator, IAcces
             string json;
             switch (result.Data)
             {
+                case JsonObject document:
+                    json = document.ToJsonString();
+                    break;
                 case IAsyncEnumerable<DeadLetter> deadLetters:
                     // offsets are always written, even the first ones, which the serializer omits as default values
                     var letters = new JsonArray();
@@ -252,6 +256,9 @@ public class AggregatedApiHandler(IFrontProxyAuthenticator authenticator, IAcces
                 return await mediator.ExecuteAsync(new RedeliverCloudEventCommand(name, redelivery, @namespace), cancellationToken).ConfigureAwait(false);
             case "trace":
                 return await mediator.ExecuteAsync(new TraceCloudEventQuery(name, query["source"], @namespace, string.IsNullOrWhiteSpace(query["maxScanned"]) ? null : ulong.Parse(query["maxScanned"]!, System.Globalization.CultureInfo.InvariantCulture)), cancellationToken).ConfigureAwait(false);
+            case null when request.Resource.Resource == "asyncapi":
+                var authentication = context.RequestServices.GetService<CloudStreams.Core.Api.Configuration.CloudStreamsAuthenticationOptions>();
+                return await mediator.ExecuteAsync(new GetAsyncApiDocumentQuery(@namespace, query["gateway"], authentication?.Ingestion.Enabled == true), cancellationToken).ConfigureAwait(false);
             case null when request.Resource.Resource == "cloudevents":
                 var options = new StreamReadOptions(ParseDirection(query["direction"], StreamReadDirection.Forwards), ParseLong(query["offset"]), ParseLength(query["length"]), StreamReadOutputFormat.Record);
                 if (!string.IsNullOrWhiteSpace(query["partitionType"]) || !string.IsNullOrWhiteSpace(query["partitionId"]))

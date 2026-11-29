@@ -39,6 +39,16 @@ public class GatewayManagementApi(ILogger<ResourceManagementApi<Gateway>> logger
         return this.Serializer.Deserialize<GatewayAdmissionTestResult>(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false))!;
     }
 
+    /// <inheritdoc/>
+    public virtual async Task<string> GetAsyncApiDocumentAsync(string? @namespace = null, string? gateway = null, bool yaml = true, CancellationToken cancellationToken = default)
+    {
+        var uri = $"{this.VersionPath}/namespaces/{Uri.EscapeDataString(ResolveNamespace(@namespace))}/asyncapi?format={(yaml ? "yaml" : "json")}";
+        if (!string.IsNullOrWhiteSpace(gateway)) uri += $"&gateway={Uri.EscapeDataString(gateway)}";
+        using var message = await this.ProcessRequestAsync(new HttpRequestMessage(HttpMethod.Get, uri), cancellationToken).ConfigureAwait(false);
+        using var response = await this.ProcessResponseAsync(await this.HttpClient.SendAsync(message, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+        return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+    }
+
 }
 
 /// <summary>
