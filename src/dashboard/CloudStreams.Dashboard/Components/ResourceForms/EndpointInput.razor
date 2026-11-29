@@ -2,7 +2,7 @@
 @using CloudStreams.Core
 @using CloudStreams.Core.Resources
 
-@* An endpoint: an address, whose scheme selects the transport, and how to authenticate to it, with values of its own or read from a secret (see #218) *@
+@* An endpoint: an address, whose scheme selects the transport, how to authenticate to it, with values of its own or read from a secret (see #218), and how to sign deliveries *@
 
 <fieldset id="@Id" aria-describedby="@FormField.DescribedBy(Id)">
     <input id="@(Id)-uri" type="text" inputmode="url" autocomplete="off" spellcheck="false" class="form-control form-control-sm font-monospace @(UriError != null ? "is-invalid" : "")"
@@ -90,6 +90,48 @@
             </div>
         </div>
     }
+    @if (Signable && !TransportAddress.IsTransport(Value?.Uri))
+    {
+        @* deliveries over HTTP can be signed, following the Standard Webhooks specification, so that their recipient can tell they come from Cloud Streams *@
+        <div class="form-check mt-2">
+            <input id="@(Id)-signing" class="form-check-input" type="checkbox" checked="@(Value?.Signing != null)" @onchange="e => SetSigningAsync(e.Value is true)" aria-describedby="@(Id)-signing-help" />
+            <label for="@(Id)-signing" class="form-check-label small">Sign deliveries</label>
+            <div id="@(Id)-signing-help" class="form-text small mt-0">With the <code>webhook-signature</code> header of the Standard Webhooks specification, which their libraries verify.</div>
+        </div>
+        @if (Value?.Signing is { } signing)
+        {
+            <div class="row g-2 mt-1 ps-3 border-start">
+                <div class="col-sm-5">
+                    <label for="@(Id)-signing-use" class="form-label small mb-1">Read the signing secret from the secret</label>
+                    <input id="@(Id)-signing-use" type="text" class="form-control form-control-sm" placeholder="none" value="@signing.Use?.Name" @onchange="e => SetSigningSecretAsync(e.Value?.ToString(), signing.Use?.Provider)" />
+                </div>
+                <div class="col-sm-3">
+                    <label for="@(Id)-signing-provider" class="form-label small mb-1">From</label>
+                    <select id="@(Id)-signing-provider" class="form-select form-select-sm" value="@(signing.Use?.Provider ?? "")" disabled="@(signing.Use == null)" @onchange="e => SetSigningSecretAsync(signing.Use?.Name, e.Value?.ToString())">
+                        <option value="">any provider</option>
+                        @foreach (var provider in SecretProviders.AsEnumerable())
+                        {
+                            <option value="@provider">@provider</option>
+                        }
+                    </select>
+                </div>
+                @if (signing.Use == null)
+                {
+                    @Text("signing-secret", "Signing secret", signing.Secret, v => signing.Secret = v, true, "col-sm-4", "whsec_…")
+                }
+                <div class="col-12 small text-secondary">
+                    @if (signing.Use != null)
+                    {
+                        <span>The signing secret is read from the <code>secret</code> key of <code>@signing.Use</code>. While its <code>previous</code> key is set, deliveries are signed with both, so that it can be rotated.</span>
+                    }
+                    else
+                    {
+                        <span><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> A signing secret written here can be seen by anyone allowed to read the resource. Prefer reading it from a secret.</span>
+                    }
+                </div>
+            </div>
+        }
+    }
 </fieldset>
 
 @code {
@@ -127,6 +169,11 @@
     /// </summary>
     [Parameter] public string? UriError { get; set; }
 
+    /// <summary>
+    /// Gets/sets a boolean indicating whether or not the deliveries made to the endpoint can be signed. Endpoints cloud events are consumed from cannot
+    /// </summary>
+    [Parameter] public bool Signable { get; set; } = true;
+
     SecretBasedAuthenticationPolicy? Policy => this.Value?.Authentication?.Policy;
 
     /// <summary>
@@ -142,6 +189,12 @@
             : "Enter the absolute address events are delivered to, e.g. https://orders.example.com/events or kafka://kafka:9092/orders";
         string? error;
         if (consume ? !TransportAddress.TryParse(endpoint.Uri, true, out _, out error) : !TransportAddress.IsValidSink(endpoint.Uri, out error)) return error;
+        if (endpoint.Signing != null)
+        {
+            if (consume || TransportAddress.IsTransport(endpoint.Uri)) return "Only deliveries over HTTP can be signed";
+            if (endpoint.Signing.Use == null && string.IsNullOrWhiteSpace(endpoint.Signing.Secret)) return "Enter the signing secret, or read it from a secret";
+            if (endpoint.Signing.Use == null && !IsSigningSecret(endpoint.Signing.Secret!)) return "A signing secret is the base64 encoding of at least 24 random bytes, optionally prefixed with whsec_";
+        }
         if (endpoint.Authentication == null) return null;
         var policy = endpoint.Authentication.Policy;
         if (policy == null) return "Pick how to authenticate";
@@ -156,6 +209,18 @@
             OAuth2AuthenticationPolicyBase oauth2 when oauth2.Authority == null || string.IsNullOrWhiteSpace(oauth2.Client?.Id) => "Enter the authority and the client id, or read them from a secret",
             _ => null
         };
+    }
+
+    /// <summary>
+    /// Determines whether or not the specified value is a signing secret: the base64 encoding of at least 24 bytes, optionally prefixed with <c>whsec_</c>, as the
+    /// server requires
+    /// </summary>
+    static bool IsSigningSecret(string secret)
+    {
+        secret = secret.Trim();
+        if (secret.StartsWith("whsec_", StringComparison.Ordinal)) secret = secret["whsec_".Length..];
+        var buffer = new byte[secret.Length];
+        return Convert.TryFromBase64String(secret, buffer, out var length) && length >= 24;
     }
 
     IReadOnlyList<string> SupportedSchemes => TransportSchemes.GetAuthenticationSchemes(Uri.TryCreate(this.uri, UriKind.Absolute, out var parsed) ? parsed.Scheme : TransportSchemes.Https) is { Count: > 0 } schemes ? schemes : TransportSchemes.GetAuthenticationSchemes(TransportSchemes.Https);
@@ -197,7 +262,7 @@
     async Task OnUriChangedAsync(ChangeEventArgs e)
     {
         this.uri = e.Value?.ToString()?.Trim();
-        if (string.IsNullOrEmpty(this.uri) && this.Value?.Authentication == null)
+        if (string.IsNullOrEmpty(this.uri) && this.Value?.IsDefinition != true)
         {
             await this.NotifyAsync(null);
             return;
@@ -221,6 +286,22 @@
             _ => null
         };
         await this.NotifyAsync(endpoint);
+    }
+
+    async Task SetSigningAsync(bool signed)
+    {
+        var endpoint = this.Value ?? new Endpoint() { Uri = Uri.TryCreate(this.uri, UriKind.Absolute, out var parsed) ? parsed : null! };
+        endpoint.Signing = signed ? endpoint.Signing ?? new() : null;
+        await this.NotifyAsync(endpoint);
+    }
+
+    async Task SetSigningSecretAsync(string? name, string? provider)
+    {
+        if (this.Value?.Signing is not { } signing) return;
+        name = name?.Trim();
+        signing.Use = string.IsNullOrEmpty(name) ? null : string.IsNullOrEmpty(provider) ? new SecretReference(name) : new SecretReference(provider, name);
+        if (signing.Use != null) signing.Secret = null;
+        await this.NotifyAsync(this.Value);
     }
 
     async Task SetSecretAsync(string? name, string? provider)

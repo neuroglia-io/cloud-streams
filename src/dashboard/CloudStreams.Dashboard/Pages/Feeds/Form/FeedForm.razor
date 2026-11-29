@@ -18,7 +18,7 @@
             }
             <FormField Id="@FieldId("endpoint")" Label="Endpoint" Required="true">
                 <ChildContent>
-                    <EndpointInput Id="@FieldId("endpoint")" Label="Feed" Value="Model.Spec.Endpoint" ValueChanged="e => Model.Spec.Endpoint = e!" UriError="@ErrorOf("endpoint")" Placeholder="kafka://kafka:9092/orders" />
+                    <EndpointInput Id="@FieldId("endpoint")" Label="Feed" Signable="false" Value="Model.Spec.Endpoint" ValueChanged="e => Model.Spec.Endpoint = e!" UriError="@ErrorOf("endpoint")" Placeholder="kafka://kafka:9092/orders" />
                 </ChildContent>
                 <HelpContent>
                     Where events are consumed from: a Kafka topic (<code>kafka://kafka:9092/orders</code>), a NATS subject (<code>nats://nats:4222/orders.&gt;?jetstream=true</code>) or an
