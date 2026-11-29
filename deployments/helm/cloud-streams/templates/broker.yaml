@@ -11,7 +11,9 @@ metadata:
     {{- include "cloud-streams.labels" $ | nindent 4 }}
     app.kubernetes.io/component: broker
 spec:
+  {{- if not $values.autoscaled }}
   replicas: {{ $values.replicaCount }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "cloud-streams.instanceSelectorLabels" $selector | nindent 6 }}

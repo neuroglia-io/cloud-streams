@@ -184,6 +184,9 @@ gateway:
   # the namespace of the gateway resource, which the events it ingests belong to, when 'gateways' is empty
   namespace: default
   replicaCount: 2
+  # true when an autoscaler, e.g. a HorizontalPodAutoscaler or a KEDA ScaledObject, scales the deployment, whose replicas the chart then doesn't set, and
+  # replicaCount is ignored (see the README's 'Autoscaling' section)
+  autoscaled: false
   port: 8080
   service:
     type: ClusterIP
@@ -263,6 +266,9 @@ broker:
   # the namespace of the broker resource, whose subscriptions it delivers, when 'brokers' is empty
   namespace: default
   replicaCount: 2
+  # true when an autoscaler, e.g. a HorizontalPodAutoscaler or a KEDA ScaledObject, scales the deployment, whose replicas the chart then doesn't set, and
+  # replicaCount is ignored (see the README's 'Autoscaling' section)
+  autoscaled: false
   port: 8080
   service:
     type: ClusterIP

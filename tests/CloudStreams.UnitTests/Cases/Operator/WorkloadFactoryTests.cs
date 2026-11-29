@@ -125,6 +125,20 @@ public class WorkloadFactoryTests
     }
 
     [Fact]
+    public void The_Replicas_Of_An_Autoscaled_Workload_Should_Be_Left_To_Its_Autoscaler()
+    {
+        // arrange
+        var workload = new GatewayWorkloadConfiguration() { Replicas = 5, Autoscaled = true };
+
+        // act
+        var deployment = CreateFactory().Create(Gateway(workload), Connections).Deployment;
+
+        // assert: the applied deployment doesn't set the replicas, so that the operator never takes them back from the autoscaler
+        Assert.Null(deployment.Spec.Replicas);
+        Assert.DoesNotContain("\"replicas\"", k8s.KubernetesJson.Serialize(deployment), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_Management_Endpoint_Should_Be_Served_On_A_Port_Of_Its_Own()
     {
         // arrange

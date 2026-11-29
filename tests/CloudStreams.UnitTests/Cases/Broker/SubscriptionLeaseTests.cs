@@ -53,6 +53,32 @@ public class SubscriptionLeaseTests
         // act & assert
         Assert.True(await leases.TryAcquireAsync("subscription"));
         Assert.True(await leases.TryAcquireAsync("subscription"));
+        Assert.Equal(1, await leases.RenewMembershipAsync());
+    }
+
+    [Fact]
+    public void Subscriptions_Should_Be_Rebalanced_By_Default()
+    {
+        Assert.True(new SubscriptionLeaseOptions().Rebalance);
+    }
+
+    [Theory]
+    [InlineData(0, 1, 1)]
+    [InlineData(0, 3, 1)]
+    [InlineData(10, 1, 10)]
+    [InlineData(10, 0, 10)]
+    [InlineData(10, 2, 5)]
+    [InlineData(10, 3, 4)]
+    [InlineData(2, 3, 1)]
+    [InlineData(1, 5, 1)]
+    public void The_Fair_Share_Of_Subscriptions_Should_Be_Rounded_Up_So_That_Every_One_Is_Handled(int subscriptions, int replicas, int expected)
+    {
+        // act
+        var share = SubscriptionManager.GetFairShare(subscriptions, replicas);
+
+        // assert
+        Assert.Equal(expected, share);
+        Assert.True(share * Math.Max(replicas, 1) >= subscriptions);
     }
 
 }

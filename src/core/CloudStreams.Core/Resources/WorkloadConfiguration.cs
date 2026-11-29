@@ -75,4 +75,11 @@ public record WorkloadConfiguration
     [DataMember(Order = 8, Name = "podAnnotations"), JsonPropertyOrder(8), JsonPropertyName("podAnnotations"), YamlMember(Order = 8, Alias = "podAnnotations")]
     public virtual IDictionary<string, string>? PodAnnotations { get; set; }
 
+    /// <summary>
+    /// Gets/sets a boolean indicating whether or not an autoscaler, e.g. a HorizontalPodAutoscaler or a KEDA ScaledObject, scales the workload, in which case the
+    /// operator never sets its replicas, and <see cref="Replicas"/> is ignored
+    /// </summary>
+    [DataMember(Order = 9, Name = "autoscaled"), JsonPropertyOrder(9), JsonPropertyName("autoscaled"), YamlMember(Order = 9, Alias = "autoscaled")]
+    public virtual bool? Autoscaled { get; set; }
+
 }

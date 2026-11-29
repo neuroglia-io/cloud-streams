@@ -125,6 +125,42 @@ public sealed class CloudStreamsFixture
     public string RabbitMqConnectionString => this._rabbitMq.GetConnectionString();
 
     /// <summary>
+    /// Gets the connection string of Redis, which holds the leases of the subscriptions
+    /// </summary>
+    public string RedisConnectionString => this._redis.GetConnectionString();
+
+    Dictionary<string, string> _environment = null!;
+
+    /// <summary>
+    /// Starts a broker process, besides the one the fixture runs, e.g. a replica of a broker whose subscriptions its replicas share
+    /// </summary>
+    /// <param name="name">The name of the broker</param>
+    /// <param name="namespace">The namespace of the broker, whose subscriptions only it runs</param>
+    /// <returns>A new <see cref="IDisposable"/> that kills the process once disposed of, as a replica that dies</returns>
+    public async Task<IDisposable> StartBrokerAsync(string name, string @namespace)
+    {
+        var port = GetFreePorts(1)[0];
+        var broker = this.Start($"{name} ({this._processes.Count})", "src/broker/CloudStreams.Broker.Api", "CloudStreams.Broker.Api", port, new(this._environment)
+        {
+            ["CLOUDSTREAMS_BROKER_NAME"] = name,
+            ["CLOUDSTREAMS_BROKER_NAMESPACE"] = @namespace,
+            ["Logging__LogLevel__CloudStreams"] = "Debug",
+            ["Logging__LogLevel__System.Net.Http"] = "Warning"
+        });
+        try
+        {
+            await broker.WaitUntilReadyAsync(new($"http://127.0.0.1:{port}/healthz"));
+            broker.EnsureRunning();
+        }
+        catch
+        {
+            broker.Dispose();
+            throw;
+        }
+        return broker;
+    }
+
+    /// <summary>
     /// Gets the address of Vault, which runs in development mode, with its KV version 2 engine mounted at <c>secret</c>
     /// </summary>
     public Uri VaultUri { get; private set; } = null!;
@@ -153,6 +189,7 @@ public sealed class CloudStreamsFixture
             ["CloudStreams__Secrets__Vault__Address"] = this.VaultUri.ToString(),
             ["CloudStreams__Secrets__Vault__Authentication__Token"] = VaultToken
         };
+        this._environment = environment;
         // both ports are reserved at once: a port released before the process that is to listen on it has started could otherwise be handed out again, and the
         // broker could take the gateway's port, answering its health checks while the gateway fails to start
         var ports = GetFreePorts(2);
@@ -215,7 +252,7 @@ public sealed class CloudStreamsFixture
     /// </summary>
     /// <param name="since">The checkpoint after which to get the logs, if any</param>
     /// <returns>The logs of the gateway and the broker</returns>
-    public string GetLogs(IReadOnlyList<int>? since = null) => string.Join(Environment.NewLine, this._processes.Select((p, i) => p.GetLogs(since?[i] ?? 0)));
+    public string GetLogs(IReadOnlyList<int>? since = null) => string.Join(Environment.NewLine, this._processes.Select((p, i) => p.GetLogs(since != null && i < since.Count ? since[i] : 0)));
 
     ApplicationProcess Start(string name, string projectDirectory, string assemblyName, int port, Dictionary<string, string> environment)
     {

@@ -22,7 +22,9 @@ namespace CloudStreams.Broker.Application.Services;
 /// </summary>
 /// <remarks>
 /// A lease is a Redis key holding the identifier of its owner, which expires unless renewed. Acquiring, renewing and releasing are atomic, so that two replicas can
-/// never hold the same lease, and a replica can never renew or release a lease that has been taken over by another one (see #154)
+/// never hold the same lease, and a replica can never renew or release a lease that has been taken over by another one (see #154).
+/// The replicas of a broker are the members of a sorted set, scored by the time their membership expires as measured by the clock of Redis, so that the clocks of
+/// the replicas need not agree
 /// </remarks>
 public class RedisSubscriptionLeaseManager
     : ISubscriptionLeaseManager
@@ -32,6 +34,20 @@ public class RedisSubscriptionLeaseManager
     /// Gets the prefix of the Redis keys of subscription leases
     /// </summary>
     public const string KeyPrefix = "cloud-streams:leases:subscriptions:";
+
+    /// <summary>
+    /// Gets the prefix of the Redis keys of the sets of the replicas of brokers, followed by the broker's namespace and name, e.g. <c>default/broker</c>
+    /// </summary>
+    public const string MembersKeyPrefix = "cloud-streams:leases:members:";
+
+    const string RenewMembershipScript = """
+        local time = redis.call('TIME')
+        local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+        redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
+        redis.call('ZADD', KEYS[1], now + tonumber(ARGV[2]), ARGV[1])
+        redis.call('PEXPIRE', KEYS[1], ARGV[2])
+        return redis.call('ZCARD', KEYS[1])
+        """;
 
     const string AcquireScript = """
         local owner = redis.call('GET', KEYS[1])
@@ -63,7 +79,13 @@ public class RedisSubscriptionLeaseManager
         this.Redis = redis;
         this.Options = options.Value.Leases;
         this.OwnerId = $"{options.Value.GetNamespace()}/{options.Value.GetName()}/{Environment.MachineName}/{Guid.NewGuid():N}";
+        this.MembersKey = $"{MembersKeyPrefix}{options.Value.GetNamespace()}/{options.Value.GetName()}";
     }
+
+    /// <summary>
+    /// Gets the Redis key of the set of the replicas of the current broker
+    /// </summary>
+    protected string MembersKey { get; }
 
     /// <summary>
     /// Gets the service used to connect to Redis
@@ -93,6 +115,16 @@ public class RedisSubscriptionLeaseManager
         await this.Redis.GetDatabase().ScriptEvaluateAsync(ReleaseScript, [KeyPrefix + subscription], [this.OwnerId]).WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    /// <inheritdoc/>
+    public virtual async Task<int> RenewMembershipAsync(CancellationToken cancellationToken = default)
+    {
+        var result = await this.Redis.GetDatabase().ScriptEvaluateAsync(RenewMembershipScript, [this.MembersKey], [this.OwnerId, (long)this.Options.Duration.TotalMilliseconds]).WaitAsync(cancellationToken).ConfigureAwait(false);
+        return Math.Max(1, (int)(long)result);
+    }
+
+    /// <inheritdoc/>
+    public virtual async Task LeaveAsync(CancellationToken cancellationToken = default) => await this.Redis.GetDatabase().SortedSetRemoveAsync(this.MembersKey, this.OwnerId).WaitAsync(cancellationToken).ConfigureAwait(false);
+
 }
 
 /// <summary>
@@ -110,5 +142,11 @@ public class UnrestrictedSubscriptionLeaseManager
 
     /// <inheritdoc/>
     public Task ReleaseAsync(string subscription, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+    /// <inheritdoc/>
+    public Task<int> RenewMembershipAsync(CancellationToken cancellationToken = default) => Task.FromResult(1);
+
+    /// <inheritdoc/>
+    public Task LeaveAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 
 }

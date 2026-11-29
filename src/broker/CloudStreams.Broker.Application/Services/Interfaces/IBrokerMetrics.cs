@@ -86,4 +86,12 @@ public interface IBrokerMetrics
     /// <returns>A new <see cref="IDisposable"/> that stops reporting the subscription's lag once disposed of</returns>
     IDisposable ObserveLag(string subscription, Func<(string Stream, ulong Lag)?> observe);
 
+    /// <summary>
+    /// Registers the function that returns the amount of subscriptions the broker replica handles, which is reported by the handled subscriptions gauge, so that how
+    /// the replicas of a broker share its subscriptions can be monitored
+    /// </summary>
+    /// <param name="observe">A function that returns the amount of subscriptions the broker replica handles</param>
+    /// <returns>A new <see cref="IDisposable"/> that stops reporting the amount of handled subscriptions once disposed of</returns>
+    IDisposable ObserveHandledSubscriptions(Func<int> observe);
+
 }

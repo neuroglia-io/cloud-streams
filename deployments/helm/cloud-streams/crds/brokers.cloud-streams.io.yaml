@@ -208,6 +208,9 @@ spec:
                     description: The annotations added to the replicas
                     additionalProperties:
                       type: string
+                  autoscaled:
+                    type: boolean
+                    description: Whether an autoscaler, e.g. a HorizontalPodAutoscaler or a KEDA ScaledObject, scales the workload, in which case the operator never sets its replicas, and replicas is ignored
           status:
             type: object
             properties:

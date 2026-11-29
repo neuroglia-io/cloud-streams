@@ -31,19 +31,32 @@ namespace CloudStreams.Broker.Application.Services;
 /// <param name="repository">The service used to manage <see cref="IResource"/>s</param>
 /// <param name="brokerOptions">The service used to access the current <see cref="Configuration.BrokerOptions"/></param>
 /// <param name="leases">The service used to manage the leases the broker holds on the subscriptions it handles</param>
+/// <param name="metrics">The service used to report the metrics of the broker</param>
 /// <remarks>
 /// A broker only handles a subscription while it holds the lease on it, so that broker replicas never handle the same subscription, and a subscription handled by a
 /// replica that dies is taken over by another one once its lease expires. Leases are renewed periodically: a replica that loses a lease, or fails to renew it in time,
-/// stops handling the subscription before the lease can expire, and be acquired by another replica (see #154)
+/// stops handling the subscription before the lease can expire, and be acquired by another replica (see #154).
+/// The replicas of a broker share its subscriptions: each handles at most its fair share of them, and hands the others over, so that a replica that is added, e.g. by
+/// an autoscaler, takes over its share
 /// </remarks>
 public class SubscriptionManager(IServiceProvider serviceProvider, ILoggerFactory loggerFactory, IOptions<ResourceControllerOptions<Subscription>> controllerOptions, IResourceRepository repository, IOptions<BrokerOptions> brokerOptions,
-    ISubscriptionLeaseManager leases)
+    ISubscriptionLeaseManager leases, IBrokerMetrics metrics)
     : ResourceController<Subscription>(loggerFactory, controllerOptions, repository)
 {
 
     readonly ConcurrentDictionary<string, byte> _lockedKeys = new();
     readonly ConcurrentDictionary<string, DateTimeOffset> _leaseRenewedAt = new();
+    readonly ConcurrentDictionary<string, DateTimeOffset> _acquiredAt = new();
+    readonly ConcurrentDictionary<string, Task> _handovers = new();
+    readonly SemaphoreSlim _handoverLock = new(1, 1);
+    IDisposable? _handledSubscriptionsRegistration;
+    volatile int _replicas = 1;
     Task? _leaseRenewalTask;
+
+    /// <summary>
+    /// Gets the amount of replicas of the broker that are alive, the current one included, as last counted
+    /// </summary>
+    protected int Replicas => this._replicas;
 
     /// <summary>
     /// Gets the service used to manage the leases the broker holds on the subscriptions it handles
@@ -111,6 +124,9 @@ public class SubscriptionManager(IServiceProvider serviceProvider, ILoggerFactor
         // a broker only runs the subscriptions of its own namespace (see #215)
         this.Options.ResourceNamespace = this.BrokerOptions.GetNamespace();
         await base.StartAsync(cancellationToken).ConfigureAwait(false);
+        this._handledSubscriptionsRegistration = metrics.ObserveHandledSubscriptions(() => this.Subscriptions.Count);
+        // the replica counts the others before acquiring anything, so as to only take its share of the subscriptions
+        await this.RenewMembershipAsync(cancellationToken).ConfigureAwait(false);
         foreach (var subscription in this.Resources.Values.ToList())
         {
             await this.OnSubscriptionCreatedAsync(subscription).ConfigureAwait(false);
@@ -127,8 +143,8 @@ public class SubscriptionManager(IServiceProvider serviceProvider, ILoggerFactor
     }
 
     /// <summary>
-    /// Periodically renews the leases on the handled subscriptions, stops handling the ones whose lease has been lost, and acquires the selected subscriptions that no
-    /// replica handles
+    /// Periodically renews the replica's membership and the leases on the handled subscriptions, stops handling the ones whose lease has been lost, hands over the ones
+    /// past its fair share, and acquires the selected subscriptions that no replica handles, up to its fair share
     /// </summary>
     /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
     /// <returns>A new awaitable <see cref="Task"/></returns>
@@ -142,6 +158,7 @@ public class SubscriptionManager(IServiceProvider serviceProvider, ILoggerFactor
             try
             {
                 await Task.Delay(interval, cancellationToken).ConfigureAwait(false);
+                await this.RenewMembershipAsync(cancellationToken).ConfigureAwait(false);
                 foreach (var key in this.Subscriptions.Keys.ToList())
                 {
                     bool? renewed;
@@ -163,9 +180,12 @@ public class SubscriptionManager(IServiceProvider serviceProvider, ILoggerFactor
                         this.Logger.LogWarning("The lease on subscription '{subscription}' has been lost: the subscription is no longer handled by this broker replica", key);
                         if (this.Subscriptions.TryRemove(key, out var handler)) await handler.DisposeAsync().ConfigureAwait(false);
                         this._leaseRenewedAt.TryRemove(key, out _);
+                        this._acquiredAt.TryRemove(key, out _);
                     }
                 }
-                // subscriptions whose lease has expired, e.g. because the replica that handled them died, are taken over
+                await this.RenewHandoverLeasesAsync(cancellationToken).ConfigureAwait(false);
+                this.HandOverSurplus();
+                // subscriptions whose lease has expired, e.g. because the replica that handled them died or handed them over, are taken over
                 foreach (var subscription in this.Resources.Values.ToList())
                 {
                     var key = this.GetSubscriptionHandlerCacheKey(subscription.GetName(), subscription.GetNamespace());
@@ -192,8 +212,138 @@ public class SubscriptionManager(IServiceProvider serviceProvider, ILoggerFactor
     protected virtual async Task ReleaseLeaseAsync(string key)
     {
         this._leaseRenewedAt.TryRemove(key, out _);
+        this._acquiredAt.TryRemove(key, out _);
         try { await this.Leases.ReleaseAsync(key, CancellationToken.None).ConfigureAwait(false); }
         catch (Exception ex) { this.Logger.LogWarning(ex, "Failed to release the lease on subscription '{subscription}': it will expire on its own", key); }
+    }
+
+    /// <summary>
+    /// Registers the replica as a member of the broker, or renews its membership, and counts the replicas of the broker that are alive
+    /// </summary>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
+    /// <returns>A new awaitable <see cref="Task"/></returns>
+    /// <remarks>Should the count fail, the last one is kept: a replica neither gives up nor acquires subscriptions because Redis is momentarily unreachable</remarks>
+    protected virtual async Task RenewMembershipAsync(CancellationToken cancellationToken)
+    {
+        var options = this.BrokerOptions.Leases;
+        if (!options.Enabled || !options.Rebalance) return;
+        try
+        {
+            var replicas = await this.Leases.RenewMembershipAsync(cancellationToken).ConfigureAwait(false);
+            if (replicas != this._replicas) this.Logger.LogInformation("Broker '{broker}' has {replicas} replica(s) alive: this one handles at most {share} of its {subscriptions} subscription(s)", this.BrokerOptions.GetName(), replicas, GetFairShare(this.Resources.Count, replicas), this.Resources.Count);
+            this._replicas = replicas;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            this.Logger.LogWarning(ex, "Failed to renew the membership of broker replica '{owner}'", this.Leases.OwnerId);
+        }
+    }
+
+    /// <summary>
+    /// Gets the fair share of the specified amount of subscriptions among the specified amount of replicas, which is to say the most subscriptions a replica handles
+    /// </summary>
+    /// <param name="subscriptions">The amount of subscriptions the broker selects</param>
+    /// <param name="replicas">The amount of replicas of the broker that are alive</param>
+    /// <returns>The amount of subscriptions divided by the amount of replicas, rounded up so that every subscription is handled, and at least one, so that a
+    /// subscription that is not counted yet, e.g. because it has just been created, may be handled</returns>
+    public static int GetFairShare(int subscriptions, int replicas) => Math.Max(1, replicas <= 1 ? subscriptions : (subscriptions + replicas - 1) / replicas);
+
+    /// <summary>
+    /// Gets the most subscriptions the replica handles
+    /// </summary>
+    /// <returns>The replica's fair share of the subscriptions the broker selects, or <see cref="int.MaxValue"/> if subscriptions are not rebalanced</returns>
+    protected virtual int GetFairShare()
+    {
+        var options = this.BrokerOptions.Leases;
+        if (!options.Enabled || !options.Rebalance) return int.MaxValue;
+        return GetFairShare(this.Resources.Count, this._replicas);
+    }
+
+    /// <summary>
+    /// Hands the subscriptions the replica handles past its fair share over to the other replicas, which acquire them once their lease is released
+    /// </summary>
+    /// <remarks>
+    /// A subscription is handed over as when the replica stops: its handler is disposed of before its lease is released, so that two replicas never handle it at once.
+    /// The subscriptions acquired last are handed over first, so that the replicas that hold a subscription the longest keep it. Handlers are disposed of in the
+    /// background, which may take seconds, so that the renewal of the other leases is never delayed
+    /// </remarks>
+    protected virtual void HandOverSurplus()
+    {
+        var share = this.GetFairShare();
+        var surplus = this.Subscriptions.Count - share;
+        if (surplus <= 0) return;
+        var keys = this.Subscriptions.Keys.OrderByDescending(k => this._acquiredAt.TryGetValue(k, out var at) ? at : DateTimeOffset.MinValue).ThenBy(k => k, StringComparer.Ordinal).Take(surplus).ToList();
+        foreach (var key in keys)
+        {
+            // a subscription whose handler is being created or deleted is left alone
+            if (!this._lockedKeys.TryAdd(key, 0)) continue;
+            if (!this.Subscriptions.TryRemove(key, out var handler))
+            {
+                this._lockedKeys.TryRemove(key, out _);
+                continue;
+            }
+            this.Logger.LogInformation("Handing subscription '{subscription}' over to another replica of broker '{broker}': this one handles at most {share} subscription(s) of the {subscriptions} it selects, among {replicas} replicas", key, this.BrokerOptions.GetName(), share, this.Resources.Count, this._replicas);
+            this._handovers[key] = this.HandOverAsync(key, handler);
+        }
+    }
+
+    /// <summary>
+    /// Stops handling the specified subscription, then releases the lease on it
+    /// </summary>
+    /// <param name="key">The key of the subscription to hand over</param>
+    /// <param name="handler">The handler of the subscription to hand over</param>
+    /// <returns>A new awaitable <see cref="Task"/></returns>
+    /// <remarks>The lease keeps being renewed until the handler is disposed of, so that it cannot expire while the handler still delivers</remarks>
+    protected virtual async Task HandOverAsync(string key, SubscriptionHandler handler)
+    {
+        // the handover is registered before it runs, so that it is never unregistered before being registered
+        await Task.Yield();
+        try
+        {
+            await handler.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            this.Logger.LogWarning(ex, "Failed to stop handling subscription '{subscription}' gracefully before handing it over", key);
+        }
+        finally
+        {
+            // the lease is released under the lock its renewals are made under, so that a renewal can't acquire it again once released
+            await this._handoverLock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                this._handovers.TryRemove(key, out _);
+                await this.ReleaseLeaseAsync(key).ConfigureAwait(false);
+            }
+            finally
+            {
+                this._handoverLock.Release();
+                this._lockedKeys.TryRemove(key, out _);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Renews the leases on the subscriptions being handed over, until their handlers are disposed of
+    /// </summary>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
+    /// <returns>A new awaitable <see cref="Task"/></returns>
+    protected virtual async Task RenewHandoverLeasesAsync(CancellationToken cancellationToken)
+    {
+        if (this._handovers.IsEmpty) return;
+        await this._handoverLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            foreach (var key in this._handovers.Keys.ToList())
+            {
+                try { await this.Leases.TryAcquireAsync(key, cancellationToken).ConfigureAwait(false); }
+                catch (Exception ex) when (ex is not OperationCanceledException) { this.Logger.LogWarning(ex, "Failed to renew the lease on subscription '{subscription}', which is being handed over", key); }
+            }
+        }
+        finally
+        {
+            this._handoverLock.Release();
+        }
     }
 
     /// <inheritdoc/>
@@ -281,6 +431,12 @@ public class SubscriptionManager(IServiceProvider serviceProvider, ILoggerFactor
         var leased = false;
         try
         {
+            // the replica leaves the subscriptions past its fair share to the others
+            if (this.Subscriptions.Count >= this.GetFairShare())
+            {
+                this.Logger.LogDebug("Subscription '{subscription}' is left to another broker replica: this one handles its fair share of {share} subscription(s)", subscription.GetQualifiedName(), this.GetFairShare());
+                return;
+            }
             leased = await this.Leases.TryAcquireAsync(key, this.CancellationToken).ConfigureAwait(false);
             if (!leased)
             {
@@ -288,6 +444,7 @@ public class SubscriptionManager(IServiceProvider serviceProvider, ILoggerFactor
                 return;
             }
             this._leaseRenewedAt[key] = DateTimeOffset.UtcNow;
+            this._acquiredAt[key] = DateTimeOffset.UtcNow;
             handler = ActivatorUtilities.CreateInstance<SubscriptionHandler>(this.ServiceProvider, subscription, this.Broker!);
             await handler.InitializeAsync(this.CancellationToken).ConfigureAwait(false);
             this.Subscriptions.AddOrUpdate(key, handler, (_, _) => handler);
@@ -362,6 +519,14 @@ public class SubscriptionManager(IServiceProvider serviceProvider, ILoggerFactor
             await this.ReleaseLeaseAsync(key).ConfigureAwait(false);
         }
         this.Subscriptions.Clear();
+        // the handovers in progress release their leases once their handlers are disposed of
+        await Task.WhenAll(this._handovers.Values.ToList()).ConfigureAwait(false);
+        if (this.BrokerOptions.Leases.Enabled && this.BrokerOptions.Leases.Rebalance)
+        {
+            try { await this.Leases.LeaveAsync(CancellationToken.None).ConfigureAwait(false); }
+            catch (Exception ex) { this.Logger.LogWarning(ex, "Failed to remove broker replica '{owner}' from the members of its broker: its membership will expire on its own", this.Leases.OwnerId); }
+        }
+        this._handledSubscriptionsRegistration?.Dispose();
         if (this.Broker != null) await this.Broker.DisposeAsync().ConfigureAwait(false);
         await base.DisposeAsync(disposing);
         this.CancellationTokenSource?.Dispose();
