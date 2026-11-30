@@ -85,6 +85,27 @@ public sealed class SubscriptionRecoveryTests(CloudStreamsFixture fixture, ITest
     }
 
     [Fact]
+    public async Task The_Events_Api_Should_Take_The_Namespace_From_Its_Path_Only()
+    {
+        // act
+        using var namespaced = await fixture.Gateway.GetAsync("api/resources/v1/namespaces/default/cloudevents/stream");
+        using var whole = await fixture.Gateway.GetAsync("api/resources/v1/cloudevents/stream");
+        using var queried = await fixture.Gateway.GetAsync("api/resources/v1/cloudevents/stream?namespace=default");
+        using var removed = await fixture.Gateway.GetAsync("api/core/v1/cloud-events/stream");
+        using var openApi = await fixture.Gateway.GetAsync("api/v1/doc/oas.json");
+
+        // assert - a namespace named by the query would be authorized for that namespace, and answered with the whole stream
+        Assert.Equal(HttpStatusCode.OK, namespaced.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, whole.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, queried.StatusCode);
+        Assert.Contains("namespace-in-query", await queried.Content.ReadAsStringAsync());
+        // a path of the API that serves nothing is not answered with the dashboard's page, while the OpenAPI document still is served
+        Assert.Equal(HttpStatusCode.NotFound, removed.StatusCode);
+        Assert.Contains("problems/not-found", await removed.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.OK, openApi.StatusCode);
+    }
+
+    [Fact]
     public async Task The_Stream_Should_Be_Readable_From_A_Point_In_Time()
     {
         // arrange
@@ -93,9 +114,9 @@ public sealed class SubscriptionRecoveryTests(CloudStreamsFixture fixture, ITest
         var partition = $"partition.type=by-source&partition.id={Uri.EscapeDataString(Source().OriginalString)}";
 
         // act
-        using var forwards = await fixture.Gateway.GetAsync($"api/core/v1/cloud-events/stream/read?{partition}&time={time}&direction=forwards");
-        using var backwards = await fixture.Gateway.GetAsync($"api/core/v1/cloud-events/stream/read?{partition}&time={time}&direction=backwards");
-        using var both = await fixture.Gateway.GetAsync($"api/core/v1/cloud-events/stream/read?{partition}&time={time}&offset=0");
+        using var forwards = await fixture.Gateway.GetAsync($"api/resources/v1/cloudevents/stream/read?{partition}&time={time}&direction=forwards");
+        using var backwards = await fixture.Gateway.GetAsync($"api/resources/v1/cloudevents/stream/read?{partition}&time={time}&direction=backwards");
+        using var both = await fixture.Gateway.GetAsync($"api/resources/v1/cloudevents/stream/read?{partition}&time={time}&offset=0");
 
         // assert
         Assert.Equal(HttpStatusCode.OK, forwards.StatusCode);

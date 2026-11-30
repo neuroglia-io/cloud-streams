@@ -113,7 +113,7 @@ public class PartitionIndexTests
         // arrange
         var index = Substitute.For<IPartitionIndex>();
         index.ListAsync(Namespace.DefaultNamespaceName, CloudEventPartitionType.BySource, "ord", "orders-1", 3, Arg.Any<CancellationToken>()).Returns(["orders-2", "orders-3", "orders-4"]);
-        var handler = new ListEventPartitionIdsQueryHandler(Substitute.For<ICloudEventStore>(), index);
+        var handler = new ListEventPartitionIdsQueryHandler(index);
         var token = System.Buffers.Text.Base64Url.EncodeToString(System.Text.Encoding.UTF8.GetBytes("orders-1"));
 
         // act

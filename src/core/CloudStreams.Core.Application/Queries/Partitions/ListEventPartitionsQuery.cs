@@ -59,9 +59,9 @@ public class ListEventPartitionsQuery(CloudEventPartitionType partitionType, str
 /// Represents the service used to handle <see cref="ListEventPartitionsQuery"/> instances
 /// </summary>
 /// <param name="eventStore">The service used to read the metadata of partitions</param>
-/// <param name="partitionIndex">The index of partition ids, if any</param>
+/// <param name="partitionIndex">The index of partition ids</param>
 /// <remarks>The page of ids is listed like <see cref="ListEventPartitionIdsQuery"/> does, then the metadata of its partitions is read, a few at a time</remarks>
-public class ListEventPartitionsQueryHandler(ICloudEventStore eventStore, IPartitionIndex? partitionIndex = null)
+public class ListEventPartitionsQueryHandler(ICloudEventStore eventStore, IPartitionIndex partitionIndex)
     : IQueryHandler<ListEventPartitionsQuery, PartitionMetadataCollection>
 {
 
@@ -76,7 +76,7 @@ public class ListEventPartitionsQueryHandler(ICloudEventStore eventStore, IParti
         var maxResults = query.MaxResults ?? PartitionMetadataCollection.DefaultMaxResults;
         if (maxResults < 1 || maxResults > PartitionMetadataCollection.MaxResultsLimit)
             return new OperationResult<PartitionMetadataCollection>((int)HttpStatusCode.BadRequest, errors: [new Error(new Uri("https://cloud-streams.io/problems/validation-failed"), "Validation Failed", (int)HttpStatusCode.BadRequest, $"The maximum amount of results must be between 1 and {PartitionMetadataCollection.MaxResultsLimit}")]);
-        var ids = await new ListEventPartitionIdsQueryHandler(eventStore, partitionIndex).HandleAsync(new ListEventPartitionIdsQuery(query.PartitionType, query.Prefix, maxResults, query.ContinuationToken, query.Namespace), cancellationToken).ConfigureAwait(false);
+        var ids = await new ListEventPartitionIdsQueryHandler(partitionIndex).HandleAsync(new ListEventPartitionIdsQuery(query.PartitionType, query.Prefix, maxResults, query.ContinuationToken, query.Namespace), cancellationToken).ConfigureAwait(false);
         if (!ids.IsSuccess() || ids.Data == null) return new OperationResult<PartitionMetadataCollection>(ids.Status, errors: ids.Errors?.ToArray() ?? []);
         var items = new PartitionMetadata[ids.Data.Items.Count];
         await Parallel.ForEachAsync(Enumerable.Range(0, items.Length), new ParallelOptions() { MaxDegreeOfParallelism = MaxConcurrency, CancellationToken = cancellationToken }, async (index, token) =>

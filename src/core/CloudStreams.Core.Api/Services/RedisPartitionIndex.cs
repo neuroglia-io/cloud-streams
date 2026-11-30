@@ -53,8 +53,6 @@ public class RedisPartitionIndex(IConnectionMultiplexer redis)
         ? KeyPrefix + EnumHelper.Stringify(partitionType)
         : $"{KeyPrefix}namespaces:{@namespace}:{EnumHelper.Stringify(partitionType)}";
 
-    static RedisKey GetInitializationKey(CloudEventPartitionType partitionType) => KeyPrefix + EnumHelper.Stringify(partitionType) + ":initialized";
-
     /// <summary>
     /// Gets the member that represents the specified id in the index
     /// </summary>
@@ -102,13 +100,5 @@ public class RedisPartitionIndex(IConnectionMultiplexer redis)
         var members = await redis.GetDatabase().SortedSetRangeByValueAsync(GetKey(@namespace, partitionType), min, max, exclude, Order.Ascending, 0, maxResults).WaitAsync(cancellationToken).ConfigureAwait(false);
         return [.. members.Select(m => FromMember(m!))];
     }
-
-    /// <inheritdoc/>
-    public virtual async Task<bool> IsInitializedAsync(CloudEventPartitionType partitionType, CancellationToken cancellationToken = default) =>
-        await redis.GetDatabase().KeyExistsAsync(GetInitializationKey(partitionType)).WaitAsync(cancellationToken).ConfigureAwait(false);
-
-    /// <inheritdoc/>
-    public virtual Task MarkInitializedAsync(CloudEventPartitionType partitionType, CancellationToken cancellationToken = default) =>
-        redis.GetDatabase().StringSetAsync(GetInitializationKey(partitionType), DateTimeOffset.UtcNow.ToString("O")).WaitAsync(cancellationToken);
 
 }

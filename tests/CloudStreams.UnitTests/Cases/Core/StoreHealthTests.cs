@@ -53,8 +53,6 @@ public class StoreHealthTests
         await manager.DidNotReceive().CreateAsync(ProjectionNameHelper.PartitionBySource, Arg.Any<Action<IProjectionSourceBuilder<object>>>(), Arg.Any<CancellationToken>());
         await manager.Received(1).CreateAsync(ProjectionNameHelper.PartitionBySubject, Arg.Any<Action<IProjectionSourceBuilder<object>>>(), Arg.Any<CancellationToken>());
         await manager.Received(1).CreateAsync(ProjectionNameHelper.PartitionByCausationId, Arg.Any<Action<IProjectionSourceBuilder<object>>>(), Arg.Any<CancellationToken>());
-        // partition ids are listed by the partition index rather than by projections, whose state grows with every partition (see #185)
-        await manager.DidNotReceive().CreateAsync(Arg.Is<string>(n => n!.StartsWith(ProjectionNameHelper.CloudEventPartitionsMetadataPrefix)), Arg.Any<Action<IProjectionSourceBuilder<List<object>>>>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -109,36 +107,6 @@ public class StoreHealthTests
         // assert
         Assert.Empty(missing);
         Assert.Empty(store.MissingProjections ?? []);
-    }
-
-    // ---------- #187 ----------
-
-    [Fact]
-    public async Task Listing_Partitions_Without_Their_Projection_Should_Yield_Nothing()
-    {
-        // arrange
-        var store = Store(ProjectionManager());
-
-        // act
-        var ids = await store.ListPartitionIdsAsync(CloudEventPartitionType.BySource).ToListAsync();
-
-        // assert
-        Assert.Empty(ids);
-    }
-
-    [Fact]
-    public async Task Listing_Partitions_Should_Report_A_Failure_Rather_Than_An_Empty_List()
-    {
-        // arrange
-        var manager = Substitute.For<IProjectionManager>();
-        manager.GetStatusAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Task.FromException<IProjectionStatus?>(new InvalidOperationException("the event store is down")));
-        var store = Store(manager);
-
-        // act
-        var exception = await Assert.ThrowsAsync<ProblemDetailsException>(() => store.ListPartitionIdsAsync(CloudEventPartitionType.BySource).ToListAsync().AsTask());
-
-        // assert
-        Assert.Equal((int)HttpStatusCode.ServiceUnavailable, exception.Problem.Status);
     }
 
     // ---------- #201 ----------

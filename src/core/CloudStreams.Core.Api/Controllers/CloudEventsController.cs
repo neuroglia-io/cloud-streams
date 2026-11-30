@@ -23,7 +23,7 @@ namespace CloudStreams.Core.Api.Controllers;
 /// </summary>
 /// <param name="mediator">The service used to mediate calls</param>
 /// <param name="serviceProvider">The service used to resolve the cloud event publisher, which only gateways provide</param>
-[Route("api/core/v1/cloud-events")]
+[RejectNamespaceQuery]
 public class CloudEventsController(IMediator mediator, IServiceProvider serviceProvider)
     : ApiController(mediator)
 {
@@ -32,13 +32,14 @@ public class CloudEventsController(IMediator mediator, IServiceProvider serviceP
     /// Searches the cloud event stream, or a partition
     /// </summary>
     /// <param name="options">The options of the search. Attributes are passed as <c>attributes[name]=pattern</c></param>
-    /// <param name="namespace">The namespace whose cloud events to search, or null to search the whole stream, which requires access to the whole cluster</param>
+    /// <param name="namespace">The namespace whose cloud events to search, which the route names, or null to search the whole stream, which requires access to the whole cluster</param>
     /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
     /// <returns>A new <see cref="IActionResult"/> whose body is the records found, and the offset to continue the search from</returns>
-    [HttpGet("search")]
+    [HttpGet("api/resources/v1/cloudevents/search")]
+    [HttpGet("api/resources/v1/namespaces/{namespace}/cloudevents/search")]
     [ProducesResponseType(typeof(CloudEventSearchResult), (int)HttpStatusCode.OK)]
     [ProducesErrorResponseType(typeof(Neuroglia.ProblemDetails))]
-    public virtual async Task<IActionResult> Search([FromQuery] CloudEventSearchOptions options, [FromQuery(Name = "namespace")] string? @namespace = null, CancellationToken cancellationToken = default)
+    public virtual async Task<IActionResult> Search([FromQuery] CloudEventSearchOptions options, [FromRoute(Name = "namespace")] string? @namespace = null, CancellationToken cancellationToken = default)
     {
         var result = await this.Mediator.ExecuteAsync(new SearchCloudEventsQuery(options, @namespace), cancellationToken).ConfigureAwait(false);
         return result.Status is < 200 or >= 300 ? this.Problem(result) : this.Process(result);
@@ -49,15 +50,15 @@ public class CloudEventsController(IMediator mediator, IServiceProvider serviceP
     /// </summary>
     /// <param name="id">The id of the cloud event to trace</param>
     /// <param name="source">The source of the cloud event, if any, which tells it apart from cloud events of other sources with the same id</param>
-    /// <param name="namespace">The namespace of the cloud event</param>
+    /// <param name="namespace">The namespace of the cloud event, which the route names</param>
     /// <param name="maxScanned">The maximum amount of the most recent cloud events of the namespace, and of each partition, to look the cloud event for among</param>
     /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
     /// <returns>A new <see cref="IActionResult"/> whose body is the trace of the cloud event, or <c>404 Not Found</c> if it isn't among the most recent ones</returns>
     /// <remarks>What happened to the cloud event is inferred from the state of the subscriptions: nothing is recorded per delivery</remarks>
-    [HttpGet("trace")]
+    [HttpGet("api/resources/v1/namespaces/{namespace}/cloudevents/trace")]
     [ProducesResponseType(typeof(CloudEventTrace), (int)HttpStatusCode.OK)]
     [ProducesErrorResponseType(typeof(Neuroglia.ProblemDetails))]
-    public virtual async Task<IActionResult> Trace([FromQuery] string id, [FromQuery] string? source = null, [FromQuery(Name = "namespace")] string? @namespace = null, [FromQuery] ulong? maxScanned = null, CancellationToken cancellationToken = default)
+    public virtual async Task<IActionResult> Trace([FromRoute(Name = "namespace")] string @namespace, [FromQuery] string id, [FromQuery] string? source = null, [FromQuery] ulong? maxScanned = null, CancellationToken cancellationToken = default)
     {
         var result = await this.Mediator.ExecuteAsync(new TraceCloudEventQuery(id, source, @namespace, maxScanned), cancellationToken).ConfigureAwait(false);
         return result.Status is < 200 or >= 300 ? this.Problem(result) : this.Process(result);
@@ -70,7 +71,7 @@ public class CloudEventsController(IMediator mediator, IServiceProvider serviceP
     /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
     /// <returns>A new <see cref="IActionResult"/> whose body describes what became of the cloud event</returns>
     /// <remarks>Requires the operator role in the namespace of the gateway, and is only available on gateways</remarks>
-    [HttpPost("publish")]
+    [HttpPost("api/resources/v1/cloudevents/publish")]
     [Authorize(Policy = CloudStreamsAuthenticationDefaults.OperatePolicy)]
     [NamespaceFiltered]
     [ProducesResponseType(typeof(CloudEventPublication), (int)HttpStatusCode.OK)]

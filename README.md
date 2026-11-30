@@ -11,6 +11,7 @@
 - [Documentation](#documentation)
 	+ [Fundamentals](#fundamentals)
 	+ [Getting started](#getting-started)
+	+ [Upgrading](UPGRADING.md)
 	+ [Kubernetes-native mode](#kubernetes-native-mode)
 	+ [Knative](#knative)
 	+ [Delivery and retries](#delivery-and-retries)
@@ -80,6 +81,8 @@ CloudStreams [subscriptions](https://github.com/neuroglia-io/cloud-streams/wiki/
 
 ### Getting started
 
+> **Upgrading?** [UPGRADING.md](UPGRADING.md) tells what each major release changes, and how to upgrade, e.g. from 0.x to 1.0.
+
 The easiest way to start the solution is using Docker Compose.
 
 To do this, clone the repository:
@@ -129,25 +132,6 @@ helm install cloud-streams oci://ghcr.io/neuroglia-io/charts/cloud-streams --ver
 - **Secrets** of authenticated endpoints are read by the providers `secrets.providers` lists (see [Transports](#transports)). `secrets.files` mounts Kubernetes secrets for the `file` provider. `secrets.kubernetes.rbac` lets the `kubernetes` provider read the release namespace's secrets. `secrets.vault` configures the `vault` provider. `secrets.sharedWith` lists the namespaces that may read shared secrets. Pods only mount their service account token when a provider needs it.
 
 See [values.yaml](deployments/helm/cloud-streams/values.yaml) for every setting.
-
-#### Upgrading from EventStoreDB
-
-EventStoreDB was renamed KurrentDB. Cloud Streams now uses the KurrentDB client, and is tested against KurrentDB 26.0.
-
-**Breaking changes:** the settings are renamed after it. Their values can stay as they are: the client accepts `esdb://` connection strings as well as `kurrentdb://` ones.
-
-| Before | Now |
-|---|---|
-| `ConnectionStrings:eventstore` (`ConnectionStrings__eventstore`) | `ConnectionStrings:kurrentdb` (`ConnectionStrings__kurrentdb`) |
-| chart values `eventstore.connectionString`, `eventstore.existingSecret` and `eventstore.existingSecretKey` | `kurrentdb.connectionString`, `kurrentdb.existingSecret` and `kurrentdb.existingSecretKey`, whose default is now `kurrentdb` |
-| the `eventstore` key of the operator's connections secret | `kurrentdb` |
-| the `eventstore` health check, in `/healthz` | `kurrentdb` |
-
-**Moving the data:** KurrentDB 26.0 opens an EventStoreDB 24.10 database as it is, but:
-
-- **Ownership:** its image runs as uid `1001`, while EventStoreDB's ran as `1000`. Give the data to `1001` first, e.g. with `chown -R 1001:1001`, or with `fsGroup: 1001` on Kubernetes. Otherwise KurrentDB can't open it and, rather than failing, logs that access was denied and starts an empty database inside its container.
-- **Location:** it reads its data from `/var/lib/kurrentdb` instead of `/var/lib/eventstore`.
-- **Options:** environment variables take the `KURRENTDB_` prefix instead of `EVENTSTORE_`.
 
 Now that everything is up and running, you can start publishing cloud events using POST requests on the gateway's ingestion endpoint, at `http://localhost:8080/api/events/pub`:
 
@@ -440,11 +424,6 @@ spec:
 
 **Dashboard and kubectl.** The subscription form delivers to an endpoint, a sink or a Kubernetes object, and sends replies elsewhere. `kubectl cloud-streams describe` shows references as kubectl names objects, e.g. `service.serving.knative.dev/billing`, and a subscription's replies.
 
-**Breaking changes:**
-- **Validation messages:** a subscriber must set exactly one of `endpoint`, `sink` and `ref`, and a dead-letter policy at most one of them, with new messages.
-- **The `<release>-broker` ClusterRole** is aggregated: its own rules moved to `<release>-broker-rules`. Edit that one, or add a ClusterRole labelled `cloud-streams.io/aggregate-to: <release>-broker`.
-- **`CloudEventHttpBinding`** moved from `CloudStreams.Gateway.Application.Services` to `CloudStreams.Core.Transports.Services`, since brokers read replies with it.
-
 ### Delivery and retries
 
 The broker delivers each event with a `POST` to the subscriber's endpoint (`spec.subscriber.endpoint`, or that of the sink `spec.subscriber.sink` names), or over the transport its scheme selects (see [Transports](#transports)). Any `2xx` response acknowledges the event. For a subscription that tracks a stream offset, the broker then commits `status.stream.ackedOffset` (the offset of the *next* event to deliver) and moves on. Offsets are only committed after a successful delivery, so delivery is **at-least-once**: subscribers should be idempotent.
@@ -602,8 +581,6 @@ spec:
 - **After a crash or a fault:** delivery resumes from the committed offset. Delivery remains at-least-once, but events delivered after it, of other keys, are delivered again.
 - **Failed batches:** a batch that fails for good is delivered again one event at a time, each with the retry and dead-letter policies. The event at fault is then dead-lettered, or faults the subscription, on its own.
 - **Monitoring parallel delivery:** the `cloud_streams_broker_ordering_active_keys`, `cloud_streams_broker_ordering_in_flight` and `cloud_streams_broker_ordering_oldest_age` gauges report, per subscription, how many keys have events to deliver, how many events have been read and not handled yet, and for how long, in seconds, the oldest of them has been. An age that keeps growing means that a key is stuck, and holds back the committed offset.
-
-**Behavior change:** parallel delivery used to deliver a page at a time, so that a key being retried held back every other key until the next page. It no longer does.
 
 **Deferred acknowledgement isn't available in these modes:** `202 Accepted` is a success like any other.
 
@@ -787,17 +764,6 @@ A refused publisher gets `401 Unauthorized` or `403 Forbidden`, with problem typ
 
 Shared secrets are only readable by the namespaces `CloudStreams:Secrets:SharedWith` lists, `[ default ]` by default, or by every namespace with `[ "*" ]`. Secret paths may not contain `.` or `..` segments, nor anything but letters, digits, `-`, `_` and `.`, so that a namespace cannot read the secrets of another one.
 
-**Upgrading** from a version without namespaces is automatic, but changes a few things:
-
-- Every existing resource is moved to the `default` namespace at startup, and the resource definitions are updated.
-- New projections index events by namespace (`cloud_events_by_namespace` and `cloud_events_by_namespaced_*`), and partitions by type and correlation id no longer rely on KurrentDB's `$by_event_type` and `$by_correlation_id` system projections. The `cloud_events_by_source`, `cloud_events_by_subject` and `cloud_events_by_causation_id` projections are no longer used, and can be stopped and deleted from KurrentDB.
-- Events published before the upgrade have no `$namespace` metadata, and belong to the `default` namespace. They are only indexed by the new projections once these reach them, which may take a while on a large stream.
-- A subscription without partition now consumes `$by-namespace-{namespace}` rather than the whole stream, and partition streams are renamed: offsets recorded in `status.stream.ackedOffset` refer to the old streams. Replay subscriptions that track an offset, or recreate them with the offset to start from.
-- Dead letter streams are named after the namespace and name of their subscription.
-- Secrets stored with the existing layouts become shared secrets, readable by the `default` namespace only, unless `SharedWith` says otherwise.
-- The `stream` label of the subscription lag metric is now the name of the stream consumed, e.g. `$by-namespace-default`, instead of `All`.
-- The resource API, the acknowledgement endpoints and the URIs the broker advertises in the `cloudstreams-ack-uri` header now include the namespace. The CloudEvents Subscriptions API is also served at `/api/cloudevents/v1/namespaces/{namespace}/subscriptions`.
-
 ### Authentication
 
 By default, Cloud Streams does not authenticate requests and relies on the infrastructure (e.g. an ingress) to do so. The dashboard and the event ingestion endpoint (`POST /api/events/pub`) can each be secured independently at the application level. For example, publishers can stay anonymous while users must sign in to the dashboard:
@@ -844,8 +810,6 @@ Roles are read from the claim named by `Oidc:RoleClaimType`, and each one includ
 | Admin | also create, replace, patch and delete resources, and patch their status |
 
 A user who has none of the configured roles is denied access (`403`). When no role is configured, every signed-in user is an administrator, as before. The dashboard hides the actions the user may not perform. Acknowledgement endpoints remain anonymous, as the token is their authorization.
-
-**Breaking changes:** `Dashboard:RequiredRoles` is deprecated, and its roles are now treated as admin roles. The `DashboardPolicy` authorization policy is replaced by `ReadPolicy`, `OperatePolicy` and `AdministerPolicy`. The dashboard resumes and replays subscriptions with the new endpoints, so it requires a gateway of the same version.
 
 #### Publishers
 
@@ -894,8 +858,6 @@ spec:
 - **Ingresses:** their annotations are set by the operator's configuration only, `operator.workloads.gateway.ingressAnnotations`, since some ingress controllers read configuration snippets from them.
 - **Names:** the objects of the public endpoint are named after the workload, e.g. `orders-gateway`, and those of the management endpoint `orders-gateway-management`.
 - **The chart:** `gateway.endpoints` takes the same shape for the gateways it deploys, in Redis mode, and for the API, in Kubernetes mode. Its ingresses are described by hosts and paths, and its routes and ingresses may carry annotations.
-
-**Breaking changes:** `spec.workload.managementApi` and `spec.workload.ingress` are replaced by `spec.workload.endpoints.management.enabled` and `spec.workload.endpoints.public.ingress`. The chart's `gateway.managementApi`, `gateway.ingress` and `gateway.managementIngress` are replaced by `gateway.endpoints`. The management endpoint, enabled by default for the gateways the chart deploys and for the API, moves from their public port to port 8081, so the dashboard is no longer reachable on port 80 of their service.
 
 Outside Kubernetes, the management API is kept off the public network in the same way, by serving it on a dedicated port that is not exposed, or by disabling it on ingestion-only replicas:
 
@@ -1112,8 +1074,6 @@ Whoever can edit a subscription can make the broker send the secrets it can read
   - `publication` names the publication whose changes to capture. `slot` names the replication slot, `cloudstreams_{gateway}_{namespace}_{feed}` by default, and `typeprefix` prefixes the type of the events.
 
 Addresses never carry credentials: one such as `amqp://user:password@rabbitmq` is refused.
-
-**Breaking changes:** `spec.subscriber.uri` is now `spec.subscriber.endpoint`, and `spec.deadLetter.uri` is now `spec.deadLetter.endpoint`: both accept an address as before. The `channels` of a gateway's ingestion policy are now its `feeds`, whose publisher is `feed:{name}`. The `credentials` query parameter of addresses, and the `CloudStreams:Transports:Credentials` configuration, are replaced by authentication policies and secrets. Subscriptions stored by a previous version must be updated, e.g. by renaming `uri` to `endpoint` and applying them again: until they are, their deliveries fail, and are retried, as they have no endpoint.
 
 **Delivery:**
 - **Encoding:** events are sent in the structured content mode of each transport's CloudEvents binding, as `application/cloudevents+json`, with the `cloudstreams-subscription` and `cloudstreams-offset` headers. Kafka messages are keyed by the event's `partitionkey`, or else its subject, so that events with the same key stay in order.
@@ -1371,9 +1331,9 @@ The broker patches a subscription's status against the latest version it knows o
 
 ### Partitions
 
-`GET /api/core/v1/cloud-events/partitions/{type}` lists the ids of the partitions of a type (`by-source`, `by-type`, `by-subject`, `by-correlation-id`, `by-causation-id`), sorted case-insensitively, page by page (`maxResults`, up to 1000, and `continuationToken`), optionally filtered by a case-insensitive `prefix`. Partitions belong to a namespace: `namespace` selects it, `default` if omitted.
+`GET /api/resources/v1/namespaces/{namespace}/cloudevents/partitions/{type}` lists the ids of the partitions of a type (`by-source`, `by-type`, `by-subject`, `by-correlation-id`, `by-causation-id`), sorted case-insensitively, page by page (`maxResults`, up to 1000, and `continuationToken`), optionally filtered by a case-insensitive `prefix`. Partitions belong to the namespace the path names.
 
-Partition ids are kept in an index in Redis, updated as events are ingested, so that listing and searching them never loads them all. Earlier versions listed them with KurrentDB projections, whose state grows with every partition until it reaches KurrentDB's maximum projection state size. On upgrade, the index is backfilled once from those projections, which are no longer used afterwards: the `cloud_events_partition_*` projections can then be stopped and deleted from KurrentDB.
+Partition ids are kept in an index in Redis, updated as events are ingested, so that listing and searching them never loads them all.
 
 ### Retention
 
@@ -1390,7 +1350,7 @@ Retention:                       # e.g. Retention__MaxAge=P30D
   - An application without a policy leaves the current one as it is. Setting both values to `0` removes it.
 - **Expired events** can no longer be read, by subscriptions or otherwise, and are removed from disk when KurrentDB is scavenged. Until then, loosening the policy makes them readable again.
 - **Partitions** skip the events that expired.
-- **Offsets** don't change: the stream's metadata (`GET /api/core/v1/cloud-events/stream`) reports the policy and `firstOffset`, the offset of the first event retained. Partitions report their own `firstOffset`.
+- **Offsets** don't change: the stream's metadata (`GET /api/resources/v1/namespaces/{namespace}/cloudevents/stream`, or `/api/resources/v1/cloudevents/stream` for the whole stream) reports the policy and `firstOffset`, the offset of the first event retained. Partitions report their own `firstOffset`.
 - **Subscriptions behind the retained range** never receive the events that expired. They resume with the first one retained:
   - the broker logs a warning with the offsets they missed;
   - the subscription health endpoint reports them as `expiredEvents`;
@@ -1401,8 +1361,8 @@ Retention:                       # e.g. Retention__MaxAge=P30D
 The dashboard's *Events* menu offers, besides the list and the timeline:
 
 - **Live**: the cloud events the gateway ingests, as they arrive, optionally filtered by source and/or type. The gateway's hub (`api/ws/events`) filters them: a client calls `Subscribe(source, type)`, with either left empty to match any, and only receives the matching events. Up to 500 events are kept on the page, and pausing it counts what it misses. `/events/live?source=…&type=…` opens it filtered.
-- **Search**: `GET /api/core/v1/cloud-events/search` reads the stream, or a partition (`partitionType` and `partitionId`), forwards from its start, from `from`, or from `offset`, and returns the records that match every criterion: `id`, `attributes[name]=regex` (for example `attributes[type]=order`), and `expression`, a jq condition on the record (for example `.data.total > 100`). Nothing is indexed: a search stops once it has found `maxResults` matches (20 by default, 100 at most), has read `maxScanned` records (10,000 at most), or has reached `to` or the end, and returns `nextOffset` to continue from, and the amount of records it `scanned`.
-- **Trace**, i.e. *where's my event?*: `GET /api/core/v1/cloud-events/trace?id=…&source=…&namespace=…` finds a cloud event by its id, and its source if several use the same id, among the 10,000 most recent of its namespace (`maxScanned`, 100,000 at most). It tells how it was ingested: its offset, when it was recorded, the gateway that ingested it, its partitions, and the trace of its ingestion. For every subscription of the namespace, it tells what happened to the event, with a sentence that explains why:
+- **Search**: `GET /api/resources/v1/namespaces/{namespace}/cloudevents/search` reads the stream of a namespace, or `/api/resources/v1/cloudevents/search` the whole stream, or a partition (`partitionType` and `partitionId`), forwards from its start, from `from`, or from `offset`, and returns the records that match every criterion: `id`, `attributes[name]=regex` (for example `attributes[type]=order`), and `expression`, a jq condition on the record (for example `.data.total > 100`). Nothing is indexed: a search stops once it has found `maxResults` matches (20 by default, 100 at most), has read `maxScanned` records (10,000 at most), or has reached `to` or the end, and returns `nextOffset` to continue from, and the amount of records it `scanned`.
+- **Trace**, i.e. *where's my event?*: `GET /api/resources/v1/namespaces/{namespace}/cloudevents/trace?id=…&source=…` finds a cloud event by its id, and its source if several use the same id, among the 10,000 most recent of its namespace (`maxScanned`, 100,000 at most). It tells how it was ingested: its offset, when it was recorded, the gateway that ingested it, its partitions, and the trace of its ingestion. For every subscription of the namespace, it tells what happened to the event, with a sentence that explains why:
 
   | Outcome | Meaning |
   |---|---|
@@ -1417,7 +1377,7 @@ The dashboard's *Events* menu offers, besides the list and the timeline:
   | `unknown` | the subscription doesn't track its offset, or the event isn't among the most recent of its partition |
 
   Nothing is recorded per delivery: outcomes are inferred from the state of the subscriptions, so a replayed subscription tells the state of its replay. An event that isn't found returns `404`, which tells why it may be missing, e.g. because the gateway refused it. The trace of the ingestion is linked to the tracing backend with `CloudStreams:Tracing:TraceUri`, the chart's `telemetry.traceUri`, in which `{traceId}` is replaced, e.g. `https://jaeger.example.com/trace/{traceId}`. The dashboard's *Trace* page, the MCP tool `TraceEvent`, `kubectl cloud-streams trace` and the aggregated API's `cloudevents/{id}/trace` serve it too.
-- **Publish**: `POST /api/core/v1/cloud-events/publish` publishes a cloud event as the calling user, through the gateway's admission pipeline (validation, deduplication, rate limits and schema), and returns its `outcome` (`stored`, `duplicate` or `ignored`). It requires the operator role, and returns `501` on the standalone API, which has no gateway. The page starts from a blank event or from the latest event of a source and type.
+- **Publish**: `POST /api/resources/v1/cloudevents/publish` publishes a cloud event as the calling user, through the gateway's admission pipeline (validation, deduplication, rate limits and schema), and returns its `outcome` (`stored`, `duplicate` or `ignored`). It requires the operator role, and returns `501` on the standalone API, which has no gateway. The page starts from a blank event or from the latest event of a source and type.
 
 The details of an event show its data as indented JSON, as text, or, for binary data (`data_base64`), as a hexadecimal preview, and can copy the event or its data, and download the data as a file of its media type.
 
@@ -1451,7 +1411,7 @@ The details of an event show its data as indented JSON, as text, or, for binary 
   - the health of gateways, brokers, and the dependencies of the gateway serving the dashboard (Redis, KurrentDB, the projections and admission control);
   - the most active sources and types among the latest events.
 
-  It refreshes every 30 seconds. The activity comes from `GET /api/core/v1/cloud-events/stream/activity?period=PT24H&buckets=24&sampleSize=500`, which counts the events of each slice of the period with a binary search on the stream's timestamps, so it costs a few dozen reads per slice whatever the stream's size.
+  It refreshes every 30 seconds. The activity comes from `GET /api/resources/v1/namespaces/{namespace}/cloudevents/stream/activity?period=PT24H&buckets=24&sampleSize=500`, or `/api/resources/v1/cloudevents/stream/activity` for the whole stream, which counts the events of each slice of the period with a binary search on the stream's timestamps, so it costs a few dozen reads per slice whatever the stream's size.
 - **Subscription details.** Selecting a subscription's name opens its page (`/subscriptions/{name}`):
   - its state, lag and pending acknowledgement;
   - its fault, if any, with the event that caused it, and buttons to retry or skip that event;
@@ -1459,7 +1419,7 @@ The details of an event show its data as indented JSON, as text, or, for binary 
   - its dead letters, which are its failure history, each of which can be redelivered;
   - a playground.
 - **Playground.** On a subscription's page, or at `/playground` before creating one, a filter and a mutation can be tried against the latest events of the stream or of a partition, or against pasted sample events. It shows which events match and what the subscriber would receive. Nothing is saved or delivered, and mutation webhooks are not called. It uses `POST /api/resources/v1/subscriptions/test`, which only requires the reader role. Filter expressions apply to the record, as when the broker filters (for example `${ .metadata.contextAttributes.type == "order.placed" }`), and mutation expressions to the cloud event.
-- **Partitions.** *Events > Partitions* lists the partitions of each type, searchable by prefix, page by page, with their size, first event and last activity, and links to their events. It uses `GET /api/core/v1/cloud-events/partitions/{type}/metadata`, which returns up to 100 partitions per page (25 by default). `/events?partitionType=BySource&partitionId=…` opens the event list on a partition.
+- **Partitions.** *Events > Partitions* lists the partitions of each type, searchable by prefix, page by page, with their size, first event and last activity, and links to their events. It uses `GET /api/resources/v1/namespaces/{namespace}/cloudevents/partitions/{type}/metadata`, which returns up to 100 partitions per page (25 by default). `/events?partitionType=BySource&partitionId=…` opens the event list on a partition.
 
 ### Monitoring
 
@@ -1485,8 +1445,6 @@ Logs of the HTTP clients used by the OpenTelemetry exporters are lowered to `War
 #### MCP
 
 The gateway and the API serve a [Model Context Protocol](https://modelcontextprotocol.io) endpoint at `/mcp`, over the Streamable HTTP transport, so that agents can inspect and operate Cloud Streams. It requires the reader role, and the tools that change something require the operator role, as the endpoints they mirror do. The endpoint is stateless, so it needs no session affinity behind several replicas.
-
-> **Upgrading:** earlier versions served the legacy SSE transport at `/mcp/sse`, which is no longer served, since it has no backpressure. Point agents at `/mcp`.
 
 | Tool | Does | Role |
 |---|---|---|
@@ -1543,8 +1501,6 @@ Reading requires the reader role, and writing the admin role. Errors are problem
 - the `headers` protocol setting, and any `method` other than `POST`;
 - configuration keys other than `offset`;
 - a `sql` filter that isn't a valid CloudEvents SQL filter.
-
-**Behavior change:** filters that use `all`, `any` or `not` used to become runtime expressions. Subscriptions stored by previous versions keep theirs, which still work as before; they become CloudEvents SQL filters when they're next submitted through the API.
 
 ## Contributing
 

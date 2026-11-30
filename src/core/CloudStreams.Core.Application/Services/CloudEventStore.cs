@@ -266,27 +266,6 @@ public class CloudEventStore(IEventStore eventStore, IProjectionManager projecti
     }
 
     /// <inheritdoc/>
-    public virtual async IAsyncEnumerable<string> ListPartitionIdsAsync(CloudEventPartitionType partitionType, [EnumeratorCancellation] CancellationToken cancellationToken = default)
-    {
-        var typeName = EnumHelper.Stringify(partitionType).Replace('-', '_');
-        var projectionName = ProjectionNameHelper.CloudEventPartitionsMetadataPrefix + typeName;
-        List<string>? partitionsIds = null;
-        // a missing projection lists no partition, while any other failure is reported rather than being mistaken for an empty list (see #187)
-        try
-        {
-            if (!await this.ProjectionExistsAsync(projectionName, cancellationToken).ConfigureAwait(false)) this.Logger.LogDebug("The projection '{projection}', which listed the partitions of type '{partitionType}' in earlier versions, does not exist", projectionName, partitionType);
-            else partitionsIds = await this.ProjectionManager.GetStateAsync<List<string>>(projectionName, cancellationToken: cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            this.Logger.LogError(ex, "Failed to read the projection '{projection}'", projectionName);
-            throw new ProblemDetailsException(new ProblemDetails(new Uri("https://cloud-streams.io/problems/event-store-unavailable"), "Service Unavailable", (int)HttpStatusCode.ServiceUnavailable, $"Failed to list the partitions of type '{EnumHelper.Stringify(partitionType)}': the event store is unavailable"));
-        }
-        if (partitionsIds == null) yield break;
-        await foreach (var id in partitionsIds.ToAsyncEnumerable()) yield return id;
-    }
-
-    /// <inheritdoc/>
     public virtual async IAsyncEnumerable<CloudEventRecord> ReadAsync(string? @namespace, StreamReadDirection readDirection, long offset, ulong? length = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var streamName = string.IsNullOrWhiteSpace(@namespace) ? StreamNameHelper.All : StreamNameHelper.ByNamespace(@namespace);

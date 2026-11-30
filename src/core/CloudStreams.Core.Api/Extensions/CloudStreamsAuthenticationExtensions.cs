@@ -98,6 +98,9 @@ public static class CloudStreamsAuthenticationExtensions
     {
         var options = configuration.GetSection(CloudStreamsAuthenticationOptions.ConfigurationSection).Get<CloudStreamsAuthenticationOptions>() ?? new();
         var errors = options.Validate().ToList();
+        // the setting removed in 1.0 is refused rather than ignored: without it, a configuration that only sets it would grant every signed-in user administration
+        if (configuration.GetSection($"{CloudStreamsAuthenticationOptions.ConfigurationSection}:Dashboard:RequiredRoles").GetChildren().Any())
+            errors.Add("'Dashboard:RequiredRoles' was removed in 1.0: move its roles to 'Dashboard:Roles:Admins'");
         if (errors.Count > 0) throw new InvalidOperationException($"Invalid authentication configuration:{Environment.NewLine}{string.Join(Environment.NewLine, errors.Select(e => $"- {e}"))}");
         services.AddSingleton(options);
         services.ConfigureForwardedHeaders(configuration);

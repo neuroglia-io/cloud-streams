@@ -21,13 +21,13 @@ namespace CloudStreams.UnitTests.Cases.Core;
 public class ListEventPartitionIdsQueryTests
 {
 
-    // the order the projection holds them in, which is the order they were first published in
+    // the order they were first published in
     static readonly List<string> ProjectedIds = ["https://zeta.com", "https://Beta.com", "https://alpha.com", "https://beta.com", "https://alpha.com/orders", "https://gamma.com"];
 
     static async Task<PartitionIdCollection> ExecuteAsync(string? prefix = null, int? maxResults = null, string? continuationToken = null, List<string>? ids = null)
     {
-        using var eventStore = new InMemoryCloudEventStore() { PartitionIds = ids ?? ProjectedIds };
-        var result = await new ListEventPartitionIdsQueryHandler(eventStore).HandleAsync(new ListEventPartitionIdsQuery(CloudEventPartitionType.BySource, prefix, maxResults, continuationToken), CancellationToken.None);
+        var index = new InMemoryPartitionIndex(ids ?? ProjectedIds);
+        var result = await new ListEventPartitionIdsQueryHandler(index).HandleAsync(new ListEventPartitionIdsQuery(CloudEventPartitionType.BySource, prefix, maxResults, continuationToken), CancellationToken.None);
         return result.Data!;
     }
 

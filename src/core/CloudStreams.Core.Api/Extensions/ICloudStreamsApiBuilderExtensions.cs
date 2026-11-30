@@ -54,7 +54,6 @@ public static class ICloudStreamsApiBuilderExtensions
         builder.Services.AddSingleton<ResourceWatchEventHubController>();
         builder.Services.AddSingleton<IHostedService>(provider => provider.GetRequiredService<ResourceWatchEventHubController>());
         builder.Services.AddHostedService<GatewayResourceController>();
-        builder.Services.AddHostedService<PartitionIndexInitializer>();
         builder.Services.AddHostedService<BrokerResourceController>();
         // agents connect with the Streamable HTTP transport, at /mcp. The legacy SSE transport, which has no backpressure, is not served
         builder.Services.AddMcpServer().WithToolsFromAssembly(serializerOptions: McpSerializerOptions).WithHttpTransport();
