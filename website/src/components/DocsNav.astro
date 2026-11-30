@@ -1,0 +1,29 @@
+---
+import { WIKI_PAGES } from '../wiki.mjs';
+import { UPGRADING_URL } from '../consts';
+import { href } from '../utils/url';
+
+interface Props { slug?: string }
+const { slug } = Astro.props;
+const groups = [...new Set(WIKI_PAGES.map((p) => p.group))];
+---
+<div class="space-y-6">
+  <a href={href('docs/')} class:list={['block text-sm font-semibold', !slug && 'text-primary']} aria-current={!slug ? 'page' : undefined}>Overview</a>
+  {groups.map((group) => (
+    <div>
+      <h2 class="font-display text-xs font-semibold text-base-content/55">{group}</h2>
+      <ul class="mt-2 space-y-0.5 border-l border-base-300">
+        {WIKI_PAGES.filter((p) => p.group === group).map((p) => (
+          <li>
+            <a
+              href={href(`docs/${p.slug}/`)}
+              class:list={['-ml-px block border-l-2 py-1 pl-3 text-sm', p.slug === slug ? 'border-primary font-medium text-primary' : 'border-transparent text-base-content/75 hover:border-base-content/40 hover:text-base-content']}
+              aria-current={p.slug === slug ? 'page' : undefined}
+            >{p.title}</a>
+          </li>
+        ))}
+      </ul>
+    </div>
+  ))}
+  <a href={UPGRADING_URL} class="block text-sm text-base-content/75 hover:text-base-content">Upgrading</a>
+</div>

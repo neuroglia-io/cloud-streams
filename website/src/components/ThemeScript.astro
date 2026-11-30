@@ -1,0 +1,10 @@
+<script is:inline>
+  // Applies the stored theme, or the system's, before the page paints
+  (() => {
+    const stored = localStorage.getItem('theme');
+    const theme = stored === 'light' || stored === 'dark'
+      ? stored
+      : window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', theme);
+  })();
+</script>

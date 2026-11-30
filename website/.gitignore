@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.astro/
+.wiki/
+# The blog's releases, which the repository's rule for build output would otherwise ignore
+!src/content/blog/releases/

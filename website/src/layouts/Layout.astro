@@ -1,0 +1,27 @@
+---
+import HtmlHead from '../components/HtmlHead.astro';
+import Header from '../components/Header.astro';
+import Footer from '../components/Footer.astro';
+import ThemeScript from '../components/ThemeScript.astro';
+
+interface Props {
+  title?: string;
+  description?: string;
+  image?: string;
+}
+---
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <ThemeScript />
+    <HtmlHead {...Astro.props} />
+  </head>
+  <body class="flex min-h-screen flex-col bg-base-100 text-base-content antialiased">
+    <a href="#content" class="btn btn-primary btn-sm absolute left-4 top-3 z-50 -translate-y-20 focus:translate-y-0">Skip to content</a>
+    <Header />
+    <main id="content" class="flex-1">
+      <slot />
+    </main>
+    <Footer />
+  </body>
+</html>

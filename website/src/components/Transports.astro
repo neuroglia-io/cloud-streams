@@ -1,0 +1,91 @@
+---
+// The transports Cloud Streams delivers to and consumes from: a tile each, with the logo of the technology where its
+// owner publishes one under a permissive license (simple-icons, CC0), and a monogram otherwise
+import { siApachekafka, siGooglepubsub, siKnative, siNatsdotio, siPostgresql } from 'simple-icons';
+import Logo from './Logo.astro';
+import { href } from '../utils/url';
+
+type Transport = {
+  name: string;
+  deliversTo?: string;
+  consumesFrom?: string;
+  icon?: { path: string; hex: string };
+  monogram?: string;
+  own?: boolean;
+};
+
+const transports: Transport[] = [
+  { name: 'HTTP', monogram: 'http', deliversTo: 'webhooks and services', consumesFrom: 'publishers posting to a gateway' },
+  { name: 'Apache Kafka', icon: siApachekafka, deliversTo: 'topics', consumesFrom: 'topics' },
+  { name: 'NATS', icon: siNatsdotio, deliversTo: 'subjects', consumesFrom: 'subjects' },
+  { name: 'AMQP', monogram: 'amqp', deliversTo: 'exchanges', consumesFrom: 'queues' },
+  { name: 'Amazon SQS', monogram: 'SQS', deliversTo: 'queues', consumesFrom: 'queues' },
+  { name: 'Amazon SNS', monogram: 'SNS', deliversTo: 'topics' },
+  { name: 'Google Cloud Pub/Sub', icon: siGooglepubsub, deliversTo: 'topics', consumesFrom: 'subscriptions' },
+  { name: 'Azure Service Bus', monogram: 'SB', deliversTo: 'queues and topics', consumesFrom: 'queues and subscriptions' },
+  { name: 'Knative', icon: siKnative, deliversTo: 'Services, Brokers and Channels', consumesFrom: 'sources and triggers' },
+  { name: 'PostgreSQL', icon: siPostgresql, consumesFrom: 'outboxes and changes' },
+  { name: 'Cloud Streams', own: true, deliversTo: 'other gateways, bridged over HTTP' },
+];
+---
+<ul class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+  {transports.map((t) => (
+    <li class="transport flex flex-col rounded-xl border border-base-300 bg-base-100 p-5" style={t.icon ? `--brand: #${t.icon.hex}` : undefined}>
+      <div class="flex h-10 items-center">
+        {t.icon && (
+          <svg class="brand h-9 w-9" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={t.icon.path} /></svg>
+        )}
+        {t.monogram && (
+          <span class="monogram font-mono text-sm font-medium" aria-hidden="true">{t.monogram}</span>
+        )}
+        {t.own && <Logo class="h-10 w-10" />}
+      </div>
+      <h3 class="mt-4 font-display text-lg font-semibold">{t.name}</h3>
+      <dl class="mt-2 space-y-1.5 text-sm">
+        {t.deliversTo && (
+          <div class="flex gap-2">
+            <dt class="direction shrink-0 font-medium text-primary">To</dt>
+            <dd class="text-base-content/75">{t.deliversTo}</dd>
+          </div>
+        )}
+        {t.consumesFrom && (
+          <div class="flex gap-2">
+            <dt class="direction shrink-0 font-medium text-accent">From</dt>
+            <dd class="text-base-content/75">{t.consumesFrom}</dd>
+          </div>
+        )}
+      </dl>
+    </li>
+  ))}
+  <li class="flex flex-col justify-end rounded-xl border border-dashed border-base-300 p-5">
+    <p class="text-sm text-base-content/75">Each transport's addresses, credentials and feeds are in the documentation.</p>
+    <a class="link link-primary mt-3 text-sm font-medium" href={href('docs/transports/')}>Read about transports</a>
+  </li>
+</ul>
+
+<style>
+  .brand {
+    color: color-mix(in oklab, var(--color-base-content) 82%, transparent);
+    transition: color 0.2s;
+  }
+  .transport:hover .brand {
+    color: var(--brand);
+  }
+  /* Brands whose color is near black stay readable on the dark theme */
+  :global(html[data-theme="dark"]) .transport:hover .brand {
+    color: color-mix(in oklab, var(--brand) 70%, white);
+  }
+  .monogram {
+    display: inline-grid;
+    place-items: center;
+    min-width: 2.5rem;
+    height: 2.25rem;
+    padding-inline: 0.5rem;
+    border-radius: 0.5rem;
+    border: 1.5px solid color-mix(in oklab, var(--color-base-content) 55%, transparent);
+    color: color-mix(in oklab, var(--color-base-content) 82%, transparent);
+  }
+  .direction {
+    width: 2.6rem;
+  }
+</style>

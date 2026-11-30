@@ -4,6 +4,7 @@ on:
   push:
     branches: [ main ]
     paths-ignore:
+      - 'website/**'
       - '.github/**'
       - '**/*.md'
       - 'assets/**'

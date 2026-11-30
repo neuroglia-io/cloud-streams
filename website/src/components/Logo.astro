@@ -1,0 +1,14 @@
+---
+// The cloud of the logo, drawn in the current color through a mask, so that it follows the theme
+interface Props { class?: string }
+const { class: className = 'h-7 w-7' } = Astro.props;
+import { href } from '../utils/url';
+---
+<span class:list={['logo inline-block bg-primary', className]} style={`--logo: url(${href('logo.svg')})`} aria-hidden="true"></span>
+
+<style>
+  .logo {
+    mask: var(--logo) no-repeat center / contain;
+    -webkit-mask: var(--logo) no-repeat center / contain;
+  }
+</style>

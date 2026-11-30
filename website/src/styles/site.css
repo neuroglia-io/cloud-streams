@@ -1,0 +1,188 @@
+@import "tailwindcss";
+@import "@fontsource-variable/bricolage-grotesque";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/400-italic.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+@plugin "@tailwindcss/typography";
+@plugin "daisyui" {
+  themes: false;
+}
+
+/* Cloud Streams' palette: the cyan of its logo over the deep water it flows in, an amber for acknowledgements, and a
+   coral for dead letters */
+@plugin "daisyui/theme" {
+  name: "dark";
+  default: true;
+  prefersdark: true;
+  color-scheme: dark;
+  --color-base-100: #081b33;
+  --color-base-200: #0b2342;
+  --color-base-300: #123158;
+  --color-base-content: #dcecf5;
+  --color-primary: #4dcef3;
+  --color-primary-content: #04182c;
+  --color-secondary: #7fa7c9;
+  --color-secondary-content: #04182c;
+  --color-accent: #ffb547;
+  --color-accent-content: #2a1700;
+  --color-neutral: #0e2a4d;
+  --color-neutral-content: #dcecf5;
+  --color-info: #4dcef3;
+  --color-success: #5fd3a5;
+  --color-warning: #ffb547;
+  --color-error: #ff7a6b;
+  --radius-box: 0.75rem;
+  --radius-field: 0.5rem;
+  --radius-selector: 0.375rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@plugin "daisyui/theme" {
+  name: "light";
+  default: false;
+  color-scheme: light;
+  --color-base-100: #f4fafd;
+  --color-base-200: #e7f3f9;
+  --color-base-300: #d2e6f0;
+  --color-base-content: #0a1f38;
+  --color-primary: #08739a;
+  --color-primary-content: #ffffff;
+  --color-secondary: #3f6584;
+  --color-secondary-content: #ffffff;
+  --color-accent: #b86a00;
+  --color-accent-content: #ffffff;
+  --color-neutral: #0e2a4d;
+  --color-neutral-content: #e7f3f9;
+  --color-info: #08739a;
+  --color-success: #13845a;
+  --color-warning: #b86a00;
+  --color-error: #c2382a;
+  --radius-box: 0.75rem;
+  --radius-field: 0.5rem;
+  --radius-selector: 0.375rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@theme {
+  --font-display: "Bricolage Grotesque Variable", "IBM Plex Sans", system-ui, sans-serif;
+  --font-sans: "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+html {
+  scroll-padding-top: 5rem;
+}
+
+body {
+  font-family: var(--font-sans);
+  text-rendering: optimizeLegibility;
+}
+
+h1, h2, h3, .font-display {
+  font-family: var(--font-display);
+  font-optical-sizing: auto;
+  letter-spacing: -0.02em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* A faint current under the page, drawn once rather than animated */
+.water {
+  background-image:
+    radial-gradient(60rem 30rem at 85% -10%, color-mix(in oklab, var(--color-primary) 14%, transparent), transparent 70%),
+    radial-gradient(40rem 30rem at -10% 30%, color-mix(in oklab, var(--color-secondary) 10%, transparent), transparent 70%);
+}
+
+/* Shiki renders both themes: the light one by default, the dark one when the dark theme is selected */
+.astro-code {
+  border: 1px solid var(--color-base-300);
+  border-radius: var(--radius-box);
+  font-size: 0.85rem;
+  line-height: 1.6;
+  padding: 1rem 1.25rem;
+}
+
+html[data-theme="dark"] .astro-code span {
+  color: var(--shiki-dark) !important;
+}
+
+html[data-theme="dark"] .astro-code {
+  background-color: #0a1628 !important;
+}
+
+/* The prose of the docs and the blog */
+.prose {
+  --tw-prose-body: color-mix(in oklab, var(--color-base-content) 88%, transparent);
+  --tw-prose-headings: var(--color-base-content);
+  --tw-prose-links: var(--color-primary);
+  --tw-prose-bold: var(--color-base-content);
+  --tw-prose-code: var(--color-base-content);
+  --tw-prose-quotes: var(--color-base-content);
+  --tw-prose-quote-borders: var(--color-primary);
+  --tw-prose-bullets: var(--color-primary);
+  --tw-prose-counters: var(--color-secondary);
+  --tw-prose-hr: var(--color-base-300);
+  --tw-prose-th-borders: var(--color-base-300);
+  --tw-prose-td-borders: var(--color-base-300);
+  max-width: 72ch;
+}
+
+.prose :where(h2, h3) {
+  scroll-margin-top: 5rem;
+}
+
+.prose :where(code):not(:where(pre code)) {
+  background: var(--color-base-200);
+  border: 1px solid var(--color-base-300);
+  border-radius: 0.3rem;
+  padding: 0.1rem 0.35rem;
+  font-weight: 500;
+}
+
+.prose :where(code):not(:where(pre code))::before,
+.prose :where(code):not(:where(pre code))::after {
+  content: none;
+}
+
+.prose :where(pre) {
+  margin-block: 1.25rem;
+}
+
+.prose :where(table) {
+  display: block;
+  overflow-x: auto;
+  font-size: 0.875rem;
+}
+
+.prose :where(img) {
+  border-radius: var(--radius-box);
+  background: #fff;
+}
+
+.prose :where(a) {
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+
+.prose :where(a):hover {
+  text-decoration-thickness: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
