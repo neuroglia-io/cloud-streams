@@ -38,7 +38,7 @@ As event-driven architectures have become more popular, so too have the challeng
 - **Filtering**: Cloud Streams provides powerful filtering capabilities, allowing users to filter cloud events based on declarative rules, in CloudEvents SQL, on attributes or with jq expressions. This ensures that only relevant data is captured and processed, reducing processing time and improving overall system performance.
 - **Persistence**: Cloud Streams ensures that all consumed cloud events are persisted, guaranteeing that data is not lost and will eventually be delivered to the appropriate consumers. This feature is especially useful for mission-critical applications where data loss is not acceptable.
 - **Routing**: Cloud Streams provides flexible routing capabilities, allowing users to route cloud events based on declarative rules. This ensures that data is sent to the correct consumers, reducing data processing errors and improving system efficiency.
-- **Transports**: Cloud Streams delivers cloud events over HTTP, to Kafka topics, NATS subjects, AMQP exchanges and other Cloud Streams instances, and consumes them over HTTP and from Kafka topics, NATS subjects, AMQP queues, and PostgreSQL outboxes and changes.
+- **Transports**: Cloud Streams delivers cloud events over HTTP, to Kafka topics, NATS subjects, AMQP exchanges, Amazon SQS queues and SNS topics, Google Cloud Pub/Sub topics, Azure Service Bus queues and topics, and other Cloud Streams instances, and consumes them over HTTP and from Kafka topics, NATS subjects, AMQP queues, SQS queues, Pub/Sub subscriptions, Service Bus queues and subscriptions, and PostgreSQL outboxes and changes.
 - **Knative**: Knative sources and triggers deliver to Cloud Streams gateways, subscriptions deliver to Knative Services, Brokers and Channels by reference, and subscribers may reply with cloud events, as Knative subscribers do.
 - **Signed deliveries**: Cloud Streams signs the deliveries of the endpoints that ask for it following the Standard Webhooks specification, so that subscribers can verify them with off-the-shelf libraries, and its gateways verify the signatures of their publishers the same way.
 - **Mutations**: Cloud Streams offers the capability to modify incoming events prior to sending them to subscribers, which allows for backward compatibility and the ability to remove or transform sensitive data.
@@ -978,7 +978,7 @@ Duplicates are counted by the `cloud_streams_gateway_events_duplicate_count` met
 
 ### Transports
 
-Besides HTTP, subscribers and dead-letter services can be Kafka topics, NATS subjects, AMQP exchanges or other Cloud Streams gateways. Gateways can also consume events from Kafka topics, NATS subjects and AMQP queues, called feeds. The scheme of an address selects its transport:
+Besides HTTP, subscribers and dead-letter services can be Kafka topics, NATS subjects, AMQP exchanges, Amazon SQS queues and SNS topics, Google Cloud Pub/Sub topics, Azure Service Bus queues and topics, or other Cloud Streams gateways. Gateways can also consume events from Kafka topics, NATS subjects, AMQP queues, SQS queues, Pub/Sub subscriptions, Service Bus queues and subscriptions, and PostgreSQL databases, called feeds. The scheme of an address selects its transport:
 
 | Transport | Address | Delivers | Consumes |
 |---|---|---|---|
@@ -986,6 +986,11 @@ Besides HTTP, subscribers and dead-letter services can be Kafka topics, NATS sub
 | Kafka | `kafka://kafka:9092/orders` | to a topic | from a topic |
 | NATS | `nats://nats:4222/orders.placed?jetstream=true` | to a subject | from a subject, wildcards allowed |
 | AMQP 0-9-1 (RabbitMQ) | `amqp://rabbitmq/?exchange=orders`, `amqps://` over TLS | to an exchange | from a queue: `amqp://rabbitmq/?queue=orders` |
+| Amazon SQS | `sqs://eu-west-1/123456789012/orders` | to a queue, FIFO included | from a queue |
+| Amazon SNS | `sns://eu-west-1/123456789012/orders` | to a topic, FIFO included | through the SQS queues it notifies |
+| Google Cloud Pub/Sub | `pubsub://my-project/topics/orders` | to a topic | from a subscription: `pubsub://my-project/subscriptions/gateway` |
+| Azure Service Bus | `servicebus://orders.servicebus.windows.net/orders` | to a queue or a topic | from a queue, or a topic's subscription: `...?subscription=gateway` |
+| Azure Event Hubs | `kafka://orders.servicebus.windows.net:9093/orders?tls=true` | to an event hub, through its Kafka endpoint | from an event hub, through its Kafka endpoint |
 | Cloud Streams | `cloudstreams://gateway.example.com` | to another gateway | - |
 
 **Endpoints.** A subscriber, a dead-letter service or a feed is an endpoint: either an address, or an object with an address and how to authenticate to it, after the endpoints of the Serverless Workflow specification.
@@ -1041,11 +1046,11 @@ Deleting a sink or a feed in use is allowed. What refers to it then fails to del
 
 | Policy | Values | Transports |
 |---|---|---|
-| `basic` | `username`, `password` | HTTP (`Basic` authorization), Kafka (SASL `PLAIN`, or the `mechanism` of the address), NATS, AMQP, PostgreSQL |
+| `basic` | `username`, `password` | HTTP (`Basic` authorization), Kafka (SASL `PLAIN`, or the `mechanism` of the address), NATS, AMQP, PostgreSQL, SQS and SNS (an access key id and its secret access key) |
 | `bearer` | `token` | HTTP, Cloud Streams, Kafka (SASL `OAUTHBEARER`), NATS (token), AMQP (as the password, with RabbitMQ's OAuth2 plugin) |
-| `apiKey` | `key`, `header` (`X-Api-Key` by default) | HTTP, Cloud Streams |
-| `oauth2` | `authority`, `grant` (`client_credentials` or `password`), `client.id`, `client.secret`, `client.authentication`, `scopes`, `audiences`, `username`, `password`, `endpoints.token` (`/oauth2/token` by default) | HTTP, Cloud Streams, Kafka, AMQP |
-| `oidc` | as `oauth2`, whose token endpoint is discovered from the authority's `.well-known/openid-configuration` | HTTP, Cloud Streams, Kafka, AMQP |
+| `apiKey` | `key`, `header` (`X-Api-Key` by default) | HTTP, Cloud Streams, Pub/Sub (the JSON key of a service account), Service Bus (a connection string) |
+| `oauth2` | `authority`, `grant` (`client_credentials` or `password`), `client.id`, `client.secret`, `client.authentication`, `scopes`, `audiences`, `username`, `password`, `endpoints.token` (`/oauth2/token` by default) | HTTP, Cloud Streams, Kafka, AMQP, Service Bus (Entra ID, with the scope `https://servicebus.azure.net/.default`) |
+| `oidc` | as `oauth2`, whose token endpoint is discovered from the authority's `.well-known/openid-configuration` | HTTP, Cloud Streams, Kafka, AMQP, Service Bus |
 
 OAuth2 and OpenID Connect tokens are obtained by the broker or the gateway, cached, and renewed before they expire.
 
@@ -1192,6 +1197,52 @@ uri: postgres://db.example.com/orders?publication=orders&slot=cloudstreams_order
 - **Monitoring:** the `cloud_streams_gateway_feed_replication_lag_bytes` gauge reports how much WAL the slot retains.
 - **⚠️ Removing a feed:** PostgreSQL retains the WAL a slot has not consumed, forever, which can fill the database's disk. Drop the slot of a feed that is removed for good, with `SELECT pg_drop_replication_slot('cloudstreams_orders')`, and consider setting `max_slot_wal_keep_size`. Cloud Streams never drops slots itself, so that a feed that is merely stopped loses nothing.
 - **Permissions:** the user needs the `REPLICATION` attribute, or the `rds_replication` role on Amazon RDS, and the `SELECT` privilege on the published tables.
+
+#### Cloud transports
+
+Subscriptions deliver to, and gateways consume from, the managed messaging services of AWS, Google Cloud and Azure.
+
+**Identity.** An endpoint without `authentication` uses the ambient identity of the process, as each cloud's SDK resolves it. That's what's recommended on Kubernetes:
+
+| Cloud | Ambient identity | Secrets |
+|---|---|---|
+| AWS | the default credentials of the AWS SDK: environment variables, EKS Pod Identity, IAM roles for service accounts (a web identity), or the instance's profile | `basic`: an access key id as `username`, and its secret access key as `password` |
+| Google Cloud | the application default credentials, e.g. GKE's Workload Identity, or `GOOGLE_APPLICATION_CREDENTIALS` | `apiKey`: the JSON key of a service account |
+| Azure | `DefaultAzureCredential`, e.g. AKS' Workload Identity, a managed identity, or environment variables | `apiKey`: a connection string, whose namespace must be the address'; or `oauth2` / `oidc`, e.g. the client credentials of an Entra ID application, with the scope `https://servicebus.azure.net/.default` |
+
+The identity of a broker or a gateway is the one of its pods: on Kubernetes, annotate the service accounts the operator creates, `<name>-broker` and `<name>-gateway`, as your cloud requires, e.g. with `eks.amazonaws.com/role-arn`, or use a secret.
+
+- **Shared identity:** every subscription and feed of a namespace that sets no `authentication` uses the same identity. Grant it only what they all may use, or give an endpoint credentials of its own, e.g. in a sink.
+- **Never sent elsewhere:** the ambient identity is only sent to the cloud. An SQS or SNS address with an `endpoint`, e.g. LocalStack's, requires `basic` credentials. A Service Bus address whose host isn't a namespace of Azure, e.g. `*.servicebus.windows.net`, requires a connection string. Otherwise, whoever edits a subscription could send the identity, or a token issued for the cloud, to a host of their own. Such endpoints are refused when they're admitted.
+
+**Amazon SQS and SNS.** `sqs://{region}/{account}/{queue}` and `sns://{region}/{account}/{topic}`:
+- **Messages:** cloud events are sent as structured cloud events, in batches of up to 10, whose message attributes carry the headers of the delivery, e.g. `cloudstreams-subscription`.
+- **FIFO:** to a queue or a topic whose name ends with `.fifo`, the message group is the value of the context attribute `group` names, by default the cloud event's `partitionkey` or `subject`. The deduplication id is the cloud event's id, so that a redelivery within SQS' deduplication interval of 5 minutes is dropped.
+- **Consumption:** from SQS only, with long polling (`wait`, 20 seconds by default) and the queue's visibility timeout, or `visibility`. A message is deleted once its cloud event is stored. One that isn't is made visible again after a backoff, and, from a FIFO queue, so are the messages received after it, so that their order is kept. Configure a redrive policy on the queue to set messages aside after a number of receives.
+- **SNS fan-out:** consume the SQS queues a topic notifies. Their messages are unwrapped, whether raw message delivery is on or off.
+- **Endpoint:** `endpoint` targets another endpoint than AWS', e.g. LocalStack's: `sqs://us-east-1/000000000000/orders?endpoint=http://localstack:4566`.
+
+**Google Cloud Pub/Sub.** `pubsub://{project}/topics/{topic}` to publish, and `pubsub://{project}/subscriptions/{subscription}` to consume:
+- **Messages:** cloud events are published as structured cloud events, whose attributes carry the headers of the delivery. A delivery succeeds once Pub/Sub confirmed the publication.
+- **Ordering:** with `ordering=true`, the ordering key of a message is the cloud event's `partitionkey` or `subject`, so that a subscription with message ordering enabled receives the cloud events of a key in order.
+- **Consumption:** a message is acknowledged once its cloud event is stored, and negatively acknowledged otherwise, after a backoff, so that Pub/Sub redelivers it, following the subscription's retry policy and dead-letter topic.
+- **Emulator:** `emulator=localhost:8085` targets a Pub/Sub emulator.
+
+**Azure Service Bus.** `servicebus://{namespace}.servicebus.windows.net/{queue or topic}`, and `?subscription={subscription}` to consume a topic:
+- **Messages:** cloud events are sent as structured cloud events, in batches as large as the entity allows, whose application properties carry the headers of the delivery. The message id is the cloud event's id, so that an entity with duplicate detection drops redeliveries.
+- **Sessions:** with `sessions=true`, the session of a message is the cloud event's `partitionkey` or `subject`, which a session-enabled entity requires, and a session-enabled entity is consumed session by session, in order.
+- **Consumption:** with peek-lock. A message is completed once its cloud event is stored, and abandoned otherwise, after a backoff, until its maximum delivery count dead-letters it.
+- **Emulator:** the connection string of the Service Bus emulator, whose namespace is `localhost`, works as any other.
+
+**Azure Event Hubs.** Event Hubs are Kafka topics, through the Kafka endpoint of their namespace, which every tier but Basic has:
+
+```yaml
+endpoint:
+  uri: kafka://orders.servicebus.windows.net:9093/orders?tls=true    # the event hub 'orders'
+  authentication:
+    basic:
+      use: orders-event-hubs      # username: $ConnectionString, password: the namespace's connection string
+```
 
 ### Admission
 

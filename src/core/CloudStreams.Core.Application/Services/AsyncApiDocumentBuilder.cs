@@ -291,7 +291,7 @@ public class AsyncApiDocumentBuilder(IJsonSerializer serializer)
         var server = new JsonObject()
         {
             ["host"] = uri is { IsAbsoluteUri: true } ? uri.Authority : uri?.OriginalString ?? string.Empty,
-            ["protocol"] = uri is { IsAbsoluteUri: true } ? uri.Scheme : "http",
+            ["protocol"] = uri is { IsAbsoluteUri: true } ? (uri.Scheme == TransportSchemes.PubSub ? "googlepubsub" : uri.Scheme) : "http",
             ["title"] = $"Subscriber of '{subscription.GetName()}'"
         };
         if (uri is { IsAbsoluteUri: true } && uri.AbsolutePath.Length > 1) server["pathname"] = uri.AbsolutePath;

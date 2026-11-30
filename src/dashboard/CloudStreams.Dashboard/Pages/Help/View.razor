@@ -159,7 +159,7 @@ spec:
     @Section(HelpTopicCatalog.Sinks, @<text>
         <ul>
             <li>A sink keeps an endpoint, and its credentials, apart from the subscriptions that use it: administrators manage sinks, and whoever edits a subscription can deliver to a sink, but can neither read its credentials nor send them elsewhere.</li>
-            <li>The scheme of its address selects the transport: <code>https</code>, <code>kafka</code>, <code>nats</code>, <code>amqp</code> or <code>cloudstreams</code>, another gateway.</li>
+            <li>The scheme of its address selects the transport: <code>https</code>, <code>kafka</code>, <code>nats</code>, <code>amqp</code>, <code>sqs</code>, <code>sns</code>, <code>pubsub</code>, <code>servicebus</code> or <code>cloudstreams</code>, another gateway.</li>
             <li>Credentials are read from secrets, named with <code>use</code>, rather than written in the resource.</li>
         </ul>
         <pre class="small bg-body-tertiary border rounded p-2"><code>apiVersion: cloud-streams.io/v1
