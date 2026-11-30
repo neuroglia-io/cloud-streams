@@ -51,7 +51,7 @@ public class SubscriptionHandlerLagTests
     public async Task A_Pending_Acknowledgement_Should_Count_The_Event_Awaiting_It()
     {
         // arrange
-        await using var context = await BrokerTestContext.CreateAsync(StubHttpMessageHandler.AlwaysResponds(HttpStatusCode.Accepted), streamLength: 2);
+        await using var context = await BrokerTestContext.CreateAsync(configureBroker: SubscriptionHandlerAcknowledgementTests.Deferred, http: StubHttpMessageHandler.AlwaysResponds(HttpStatusCode.Accepted), streamLength: 2);
 
         // act
         await context.Handler.DispatchRecordAsync(context.EventStore.Records[1]);

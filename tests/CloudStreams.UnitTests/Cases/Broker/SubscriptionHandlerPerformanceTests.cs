@@ -96,7 +96,7 @@ public class SubscriptionHandlerPerformanceTests
     public async Task Batched_Offsets_Should_Be_Committed_Before_A_Delivery_Is_Suspended_For_Its_Acknowledgement()
     {
         // arrange - the subscriber's acknowledgement advances the offset itself, which a later commit of the batch would otherwise overwrite
-        await using var context = await BrokerTestContext.CreateAsync(StubHttpMessageHandler.Responds(HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.Accepted),
+        await using var context = await BrokerTestContext.CreateAsync(configureBroker: SubscriptionHandlerAcknowledgementTests.Deferred, http: StubHttpMessageHandler.Responds(HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.Accepted),
             configureOptions: o => o.OffsetCommits = new() { BatchSize = 100, Interval = TimeSpan.FromMinutes(1) });
 
         // act

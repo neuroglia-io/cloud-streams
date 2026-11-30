@@ -98,9 +98,19 @@
                     @if (!TransportAddress.IsTransport(Model.Spec.Subscriber.Endpoint?.Uri))
                     {
                         @* only HTTP subscribers can defer their acknowledgement, by answering '202 Accepted' *@
-                        <FormField Id="@FieldId("ack-timeout")" Label="Deferred acknowledgement timeout" Help="How long the subscriber may take to acknowledge an event it accepted with 202 Accepted. The broker's default by default.">
-                            <DurationInput Id="@FieldId("ack-timeout")" Value="Model.Spec.Subscriber.Ack?.Timeout" ValueChanged="SetAckTimeout" DefaultUnit="min" Placeholder="default" />
+                        <FormField Id="@FieldId("ack-mode")" Label="202 Accepted" Help="Whether a 202 Accepted acknowledges the event, or defers its acknowledgement until the subscriber calls back. Deferring suspends delivery until then.">
+                            <select id="@FieldId("ack-mode")" class="form-select form-select-sm" value="@(Model.Spec.Subscriber.Ack?.Mode?.ToString() ?? "")" @onchange="e => SetAckMode(e.Value?.ToString())" aria-describedby="@FormField.DescribedBy(FieldId("ack-mode"))">
+                                <option value="">As the broker does (acknowledges by default)</option>
+                                <option value="@AcknowledgementMode.Immediate">Acknowledges the event</option>
+                                <option value="@AcknowledgementMode.Deferred">Defers the acknowledgement</option>
+                            </select>
                         </FormField>
+                        @if (Model.Spec.Subscriber.Ack?.Mode != AcknowledgementMode.Immediate)
+                        {
+                            <FormField Id="@FieldId("ack-timeout")" Label="Deferred acknowledgement timeout" Help="How long the subscriber may take to acknowledge an event it deferred. The broker's default by default.">
+                                <DurationInput Id="@FieldId("ack-timeout")" Value="Model.Spec.Subscriber.Ack?.Timeout" ValueChanged="SetAckTimeout" DefaultUnit="min" Placeholder="default" />
+                            </FormField>
+                        }
                     }
                 </div>
             </details>
@@ -381,7 +391,7 @@
     protected override void Normalize(Subscription resource)
     {
         var subscriber = resource.Spec.Subscriber;
-        if (subscriber.Ack != null && subscriber.Ack.Timeout == null) subscriber.Ack = null;
+        if (subscriber.Ack != null && subscriber.Ack.Timeout == null && subscriber.Ack.Mode == null) subscriber.Ack = null;
         if (resource.Spec.Filter?.Type == CloudEventFilterType.Attributes && resource.Spec.Filter.Attributes is not { Count: > 0 }) resource.Spec.Filter = null;
         if (resource.Metadata.Labels?.Count == 0) resource.Metadata.Labels = null;
     }
@@ -444,10 +454,14 @@
         Model.Spec.Subscriber.Ordering = mode == "parallel" ? Model.Spec.Subscriber.Ordering ?? new() { Key = "subject" } : null;
     }
 
-    void SetAckTimeout(Duration? timeout)
+    void SetAckTimeout(Duration? timeout) => (Model.Spec.Subscriber.Ack ??= new()).Timeout = timeout;
+
+    void SetAckMode(string? mode)
     {
-        if (timeout == null) Model.Spec.Subscriber.Ack = null;
-        else (Model.Spec.Subscriber.Ack ??= new()).Timeout = timeout;
+        var ack = Model.Spec.Subscriber.Ack ??= new();
+        ack.Mode = Enum.TryParse<AcknowledgementMode>(mode, out var parsed) ? parsed : null;
+        // an immediate acknowledgement has nothing to time out
+        if (ack.Mode == AcknowledgementMode.Immediate) ack.Timeout = null;
     }
 
     void SetPartition(PartitionReference? partition)

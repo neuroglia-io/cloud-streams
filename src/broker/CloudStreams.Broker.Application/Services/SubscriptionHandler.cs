@@ -535,8 +535,8 @@ public class SubscriptionHandler
                     this.CloudEventStream = observedStream;
                     this.SubscriptionHandle = subscriptionHandle;
                     shouldCatchUp = this.Subscription.Status?.ObservedGeneration == null || (offset != StreamPosition.EndOfStream && (ulong)offset < this.StreamOffset);
-                    // a subscription delivering in batches or in parallel never defers acknowledgements (see #212)
-                    var pendingAck = this.Subscription.Spec.Stream == null || this.IsPumped ? null : this.Subscription.Status?.Subscriber?.PendingAck;
+                    // a subscription delivering in batches or in parallel never defers acknowledgements (see #212), nor does one whose subscriber acknowledges immediately
+                    var pendingAck = this.Subscription.Spec.Stream == null || this.IsPumped || this.AcknowledgementMode != AcknowledgementMode.Deferred ? null : this.Subscription.Status?.Subscriber?.PendingAck;
                     if (pendingAck != null)
                     {
                         // the acknowledgement was deferred before the broker (re)started: delivery stays suspended until it is resolved or expires
@@ -556,6 +556,13 @@ public class SubscriptionHandler
             else if (initializationOutcome == StreamInitializationOutcomes.Initialized && shouldCatchUp) _ = this.CatchUpAsync().ConfigureAwait(false);
             var restoredAck = this.Subscription.Status?.Subscriber?.PendingAck;
             if (initializationOutcome == StreamInitializationOutcomes.Initialized && restoredAck != null && this.AwaitingAcknowledgement && this.PendingAcknowledgementToken == restoredAck.Token) this.ScheduleAcknowledgementTimeout(restoredAck.Token, restoredAck.ExpiresAt);
+            // an acknowledgement deferred before the subscriber stopped deferring, e.g. by a version that deferred on any '202 Accepted', is not awaited: the cloud event
+            // is redelivered from the acknowledged offset, as after any restart, and its acknowledgement is forgotten
+            else if (initializationOutcome == StreamInitializationOutcomes.Initialized && restoredAck != null && this.AcknowledgementMode != AcknowledgementMode.Deferred)
+            {
+                try { await this.ClearPendingAcknowledgementAsync(restoredAck.Token, null).ConfigureAwait(false); }
+                catch (ProblemDetailsException) { /* resolved in the meantime */ }
+            }
         }
         catch (Exception ex) when (ex is OperationCanceledException or TaskCanceledException || (ex is RpcException rpcException && rpcException.StatusCode == StatusCode.Cancelled))
         {
@@ -701,7 +708,8 @@ public class SubscriptionHandler
         var tracksOffset = this.Subscription.Spec.Stream != null;
         // a subscription delivering in batches or in parallel commits whole pages, and never defers acknowledgements (see #212)
         var pumped = this.IsPumped;
-        var ackToken = tracksOffset && !pumped ? AcknowledgementTokens.Generate() : null;
+        // a subscriber may only defer acknowledgements in the deferred mode: otherwise, '202 Accepted' is a success like any other
+        var ackToken = tracksOffset && !pumped && this.AcknowledgementMode == AcknowledgementMode.Deferred ? AcknowledgementTokens.Generate() : null;
         var deferred = false;
         var startedAt = Stopwatch.GetTimestamp();
         var outcome = DeliveryOutcome.Failed;
@@ -1108,6 +1116,11 @@ public class SubscriptionHandler
     /// store, a page at a time, rather than delivering live records as they come (see #212)
     /// </summary>
     protected bool IsPumped => this.Subscription.Spec.Subscriber.Batch != null || this.Subscription.Spec.Subscriber.Ordering != null;
+
+    /// <summary>
+    /// Gets how the subscriber acknowledges cloud events: as the subscription configures it, or else as its broker does, immediately by default
+    /// </summary>
+    protected AcknowledgementMode AcknowledgementMode => this.Subscription.Spec.Subscriber.Ack?.Mode ?? this.Broker.Resource.Spec.Dispatch?.Ack?.Mode ?? AcknowledgementMode.Immediate;
 
     /// <summary>
     /// Tells the pump that there are more records to read
@@ -1537,7 +1550,7 @@ public class SubscriptionHandler
             this.Metrics.IncrementTotalAcknowledgementTimeouts(this.Subscription.GetQualifiedName(), this.GetStreamName());
             if (pendingFor.HasValue) this.Metrics.RecordAcknowledgementDuration(this.Subscription.GetQualifiedName(), this.GetStreamName(), AcknowledgementOutcome.Expired, pendingFor.Value);
             var reason = neverAcknowledged
-                ? $"The subscriber returned '202 Accepted' at offset '{offset}' but never acknowledged it within {timeout}. If it did not intend to defer the acknowledgement, it should return '200 OK' instead"
+                ? $"The subscriber returned '202 Accepted' at offset '{offset}' but never acknowledged it within {timeout}. If it did not intend to defer the acknowledgement, set 'spec.subscriber.ack.mode' to 'immediate', or have it return '200 OK'"
                 : $"The subscriber did not acknowledge the cloud event at offset '{offset}' within {timeout}: it is being redelivered";
             this.Logger.LogWarning("Subscription '{subscription}': {reason}", this.Subscription.GetQualifiedName(), reason);
             try

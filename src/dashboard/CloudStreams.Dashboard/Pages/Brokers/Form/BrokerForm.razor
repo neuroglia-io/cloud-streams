@@ -56,7 +56,15 @@
                 <FormField Id="@FieldId("timeout")" Label="Timeout" Help="How long to wait for subscribers to respond." CssClass="col-sm-6">
                     <DurationInput Id="@FieldId("timeout")" Value="Dispatch.Timeout" ValueChanged="d => Dispatch.Timeout = d" Placeholder="default" />
                 </FormField>
-                <FormField Id="@FieldId("ack-timeout")" Label="Deferred acknowledgement timeout" Help="How long subscribers may take to acknowledge an event they accepted with 202 Accepted." CssClass="col-sm-6">
+            </div>
+            <div class="row g-3">
+                <FormField Id="@FieldId("ack-mode")" Label="202 Accepted" Help="Whether a 202 Accepted acknowledges the event, or defers its acknowledgement until the subscriber calls back, for the subscriptions that don't say." CssClass="col-sm-6">
+                    <select id="@FieldId("ack-mode")" class="form-select form-select-sm" value="@(Dispatch.Ack?.Mode == AcknowledgementMode.Deferred ? "deferred" : "immediate")" @onchange="e => SetAckMode(e.Value?.ToString())" aria-describedby="@FormField.DescribedBy(FieldId("ack-mode"))">
+                        <option value="immediate">Acknowledges the event</option>
+                        <option value="deferred">Defers the acknowledgement</option>
+                    </select>
+                </FormField>
+                <FormField Id="@FieldId("ack-timeout")" Label="Deferred acknowledgement timeout" Help="How long subscribers may take to acknowledge an event they deferred." CssClass="col-sm-6">
                     <DurationInput Id="@FieldId("ack-timeout")" Value="Dispatch.Ack?.Timeout" ValueChanged="SetAckTimeout" DefaultUnit="min" Placeholder="5 minutes" />
                 </FormField>
             </div>
@@ -169,7 +177,7 @@
         var dispatch = resource.Spec.Dispatch;
         if (dispatch != null)
         {
-            if (dispatch.Ack != null && dispatch.Ack.Timeout == null && dispatch.Ack.CallbackUri == null) dispatch.Ack = null;
+            if (dispatch.Ack != null && dispatch.Ack.Mode == null && dispatch.Ack.Timeout == null && dispatch.Ack.CallbackUri == null) dispatch.Ack = null;
             if (dispatch.Sequencing?.Strategy == CloudEventSequencingStrategy.None) dispatch.Sequencing = null;
             if (dispatch.RetryPolicy == null && dispatch.Sequencing == null && dispatch.Timeout == null && dispatch.Ack == null) resource.Spec.Dispatch = null;
         }
@@ -223,6 +231,9 @@
     }
 
     string Invalid(string field) => ErrorOf(field) != null ? "is-invalid" : string.Empty;
+
+    // immediate is the default: it is only written when deferring
+    void SetAckMode(string? mode) => (Dispatch.Ack ??= new()).Mode = mode == "deferred" ? AcknowledgementMode.Deferred : null;
 
     void SetAckTimeout(Duration? timeout)
     {

@@ -14,10 +14,10 @@
 namespace CloudStreams.Core.Resources;
 
 /// <summary>
-/// Represents an object used to configure the deferred acknowledgement of the cloud events delivered to a subscriber
+/// Represents an object used to configure how a subscriber acknowledges the cloud events delivered to it
 /// </summary>
 /// <remarks>
-/// A subscriber defers the acknowledgement of a cloud event by responding <c>202 Accepted</c>, then calls the acknowledgement endpoint back once it has
+/// In the deferred mode, a subscriber defers the acknowledgement of a cloud event by responding <c>202 Accepted</c>, then calls the acknowledgement endpoint back once it has
 /// processed it. Delivery is suspended in the meantime
 /// </remarks>
 [DataContract]
@@ -34,6 +34,13 @@ public record SubscriberAcknowledgementConfiguration
     /// </summary>
     [DataMember(Order = 1, Name = "timeout"), JsonPropertyOrder(1), JsonPropertyName("timeout"), YamlMember(Order = 1, Alias = "timeout")]
     public virtual Duration? Timeout { get; set; }
+
+    /// <summary>
+    /// Gets/sets how subscribers acknowledge cloud events: <see cref="AcknowledgementMode.Immediate"/>, where <c>202 Accepted</c> is a success like any other, or
+    /// <see cref="AcknowledgementMode.Deferred"/>, where it defers the acknowledgement. If not set, a subscription inherits its broker's, which is immediate by default
+    /// </summary>
+    [DataMember(Order = 3, Name = "mode"), JsonPropertyOrder(3), JsonPropertyName("mode"), YamlMember(Order = 3, Alias = "mode")]
+    public virtual AcknowledgementMode? Mode { get; set; }
 
 }
 
