@@ -22,7 +22,7 @@
                 </ChildContent>
                 <HelpContent>
                     Where events are delivered: an HTTP or HTTPS address, a Kafka topic (<code>kafka://kafka:9092/orders</code>), a NATS subject (<code>nats://nats:4222/orders?jetstream=true</code>),
-                    an AMQP exchange (<code>amqp://rabbitmq/?exchange=orders</code>) or another Cloud Streams gateway (<code>cloudstreams://gateway.example.com</code>). Whoever edits the
+                    an AMQP exchange (<code>amqp://rabbitmq/?exchange=orders</code>), an SQS queue (<code>sqs://eu-west-1/123456789012/orders</code>), an SNS topic (<code>sns://eu-west-1/123456789012/orders</code>), a Pub/Sub topic (<code>pubsub://my-project/topics/orders</code>), a Service Bus queue or topic (<code>servicebus://orders.servicebus.windows.net/orders</code>) or another Cloud Streams gateway (<code>cloudstreams://gateway.example.com</code>). Whoever edits the
                     subscriptions that deliver to the sink can neither read its credentials nor send them elsewhere.
                 </HelpContent>
             </FormField>

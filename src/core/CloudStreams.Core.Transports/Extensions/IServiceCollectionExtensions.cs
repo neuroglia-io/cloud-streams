@@ -66,14 +66,23 @@ public static class IServiceCollectionExtensions
         services.TryAddSingleton<AmqpTransport>();
         services.TryAddSingleton<CloudStreamsBridge>();
         services.TryAddSingleton<PostgresTransport>();
+        services.TryAddSingleton<AwsTransport>();
+        services.TryAddSingleton<PubSubTransport>();
+        services.TryAddSingleton<ServiceBusTransport>();
         services.AddSingleton<ICloudEventSink>(provider => provider.GetRequiredService<KafkaTransport>());
         services.AddSingleton<ICloudEventSink>(provider => provider.GetRequiredService<NatsTransport>());
         services.AddSingleton<ICloudEventSink>(provider => provider.GetRequiredService<AmqpTransport>());
         services.AddSingleton<ICloudEventSink>(provider => provider.GetRequiredService<CloudStreamsBridge>());
+        services.AddSingleton<ICloudEventSink>(provider => provider.GetRequiredService<AwsTransport>());
+        services.AddSingleton<ICloudEventSink>(provider => provider.GetRequiredService<PubSubTransport>());
+        services.AddSingleton<ICloudEventSink>(provider => provider.GetRequiredService<ServiceBusTransport>());
         services.AddSingleton<ICloudEventFeedConsumer>(provider => provider.GetRequiredService<KafkaTransport>());
         services.AddSingleton<ICloudEventFeedConsumer>(provider => provider.GetRequiredService<NatsTransport>());
         services.AddSingleton<ICloudEventFeedConsumer>(provider => provider.GetRequiredService<AmqpTransport>());
         services.AddSingleton<ICloudEventFeedConsumer>(provider => provider.GetRequiredService<PostgresTransport>());
+        services.AddSingleton<ICloudEventFeedConsumer>(provider => provider.GetRequiredService<AwsTransport>());
+        services.AddSingleton<ICloudEventFeedConsumer>(provider => provider.GetRequiredService<PubSubTransport>());
+        services.AddSingleton<ICloudEventFeedConsumer>(provider => provider.GetRequiredService<ServiceBusTransport>());
         return services;
     }
 

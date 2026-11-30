@@ -23,7 +23,9 @@
                 <HelpContent>
                     Where events are consumed from: a Kafka topic (<code>kafka://kafka:9092/orders</code>), a NATS subject (<code>nats://nats:4222/orders.&gt;?jetstream=true</code>), an
                     AMQP queue (<code>amqp://rabbitmq/?queue=orders</code>), a PostgreSQL outbox table (<code>postgres://db/orders?outbox=cloudevents_outbox</code>) or the changes of the
-                    tables of a PostgreSQL publication (<code>postgres://db/orders?publication=orders</code>). Replicas of a gateway share its consumption, except that only one of them
+                    tables of a PostgreSQL publication (<code>postgres://db/orders?publication=orders</code>), an SQS queue (<code>sqs://eu-west-1/123456789012/orders</code>), a Pub/Sub
+                    subscription (<code>pubsub://my-project/subscriptions/orders</code>) or a Service Bus queue or topic subscription
+                    (<code>servicebus://orders.servicebus.windows.net/orders?subscription=gateway</code>). Replicas of a gateway share its consumption, except that only one of them
                     consumes a PostgreSQL feed at a time, so that its order is kept.
                 </HelpContent>
             </FormField>

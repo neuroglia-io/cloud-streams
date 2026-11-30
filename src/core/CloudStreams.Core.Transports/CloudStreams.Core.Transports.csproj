@@ -19,7 +19,13 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="AWSSDK.SecurityToken" Version="4.1.1.1" />
+    <PackageReference Include="AWSSDK.SimpleNotificationService" Version="4.1.0.2" />
+    <PackageReference Include="AWSSDK.SQS" Version="4.1.0.2" />
+    <PackageReference Include="Azure.Identity" Version="1.21.0" />
+    <PackageReference Include="Azure.Messaging.ServiceBus" Version="7.21.0" />
     <PackageReference Include="Confluent.Kafka" Version="2.16.0" />
+    <PackageReference Include="Google.Cloud.PubSub.V1" Version="3.40.0" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.15" />
     <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.15" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.15" />

@@ -25,7 +25,9 @@
                 </ChildContent>
                 <HelpContent>
                     Where events are delivered. An endpoint is an HTTP or HTTPS address, which receives a POST of each event, a Kafka topic (<code>kafka://kafka:9092/orders</code>), a NATS
-                    subject (<code>nats://nats:4222/orders?jetstream=true</code>), an AMQP exchange (<code>amqp://rabbitmq/?exchange=orders</code>) or another Cloud Streams gateway
+                    subject (<code>nats://nats:4222/orders?jetstream=true</code>), an AMQP exchange (<code>amqp://rabbitmq/?exchange=orders</code>), an SQS queue or SNS topic
+                    (<code>sqs://eu-west-1/123456789012/orders</code>), a Pub/Sub topic (<code>pubsub://my-project/topics/orders</code>), a Service Bus queue or topic
+                    (<code>servicebus://orders.servicebus.windows.net/orders</code>) or another Cloud Streams gateway
                     (<code>cloudstreams://gateway.example.com</code>), with how to authenticate to it. A sink holds an endpoint and its credentials, managed by administrators.
                     A Kubernetes object, e.g. a Knative Service, is delivered to at the address its status reports.
                 </HelpContent>

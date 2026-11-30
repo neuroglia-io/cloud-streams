@@ -44,6 +44,8 @@ public static partial class EndpointValidator
         }
         else if (!TransportAddress.IsValidSink(endpoint.Uri, out var error)) errors.Add((uriPath, $"'{uriPath}' is not an address cloud events can be delivered to: {error}"));
         if (endpoint.Authentication != null) errors.AddRange(ValidateAuthentication(endpoint.Authentication, endpoint.Uri.IsAbsoluteUri ? endpoint.Uri.Scheme : null, $"{path}.authentication"));
+        // the ambient identity of the process, or a token issued for a cloud's service, is never sent to another endpoint than the cloud's
+        if (TransportAddress.TryParse(endpoint.Uri, consume, out var address, out _) && TransportAddress.CheckCredentials(address, endpoint.Authentication?.Scheme) is { } credentialsError) errors.Add((uriPath, credentialsError));
         if (endpoint.Signing != null)
         {
             // deliveries over other transports have no HTTP request to sign: their messages are authenticated by the transport itself
