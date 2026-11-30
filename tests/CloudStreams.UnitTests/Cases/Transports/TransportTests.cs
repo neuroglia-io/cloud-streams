@@ -93,6 +93,73 @@ public class TransportTests
         Assert.Equal(valid, TransportAddress.TryParse(new(uri), true, out _, out _));
     }
 
+    [Theory]
+    [InlineData("postgres://db/orders?outbox=cloudevents_outbox", null)]
+    [InlineData("postgres://db:6432/orders?outbox=app.outbox&keep=published_at&notify=outbox&batch=500&sslmode=verify-full", null)]
+    [InlineData("postgres://db/orders?publication=orders&slot=cloudstreams_orders&typeprefix=com.example.", null)]
+    [InlineData("postgres://db/orders?publication=orders", null)]
+    [InlineData("postgres://db/?outbox=outbox", "name of the database")]
+    [InlineData("postgres://db/orders", "Exactly one of")]
+    [InlineData("postgres://db/orders?outbox=outbox&publication=orders", "Exactly one of")]
+    [InlineData("postgres://db/orders?outbox=outbox;drop table orders", "is not a table")]
+    [InlineData("postgres://db/orders?outbox=a.b.c", "is not a table")]
+    [InlineData("postgres://db/orders?publication=orders&slot=Orders", "replication slot name")]
+    [InlineData("postgres://db/orders?outbox=outbox&slot=orders", "only applies to a publication")]
+    [InlineData("postgres://db/orders?publication=orders&keep=published_at", "only applies to an outbox")]
+    [InlineData("postgres://db/orders?outbox=outbox&keep=published at", "not a column name")]
+    [InlineData("postgres://db/orders?outbox=outbox&batch=0", "between 1 and 10000")]
+    [InlineData("postgres://db/orders?outbox=outbox&sslmode=sometimes", "SSL mode")]
+    [InlineData("postgres://user:secret@db/orders?outbox=outbox", "credentials")]
+    public void PostgreSQL_Feed_Addresses_Should_Be_Validated(string uri, string? reason)
+    {
+        // act
+        var valid = TransportAddress.TryParse(new(uri), true, out var address, out var error);
+
+        // assert
+        if (reason == null)
+        {
+            Assert.True(valid, error);
+            Assert.Equal("orders", address!.Path);
+        }
+        else
+        {
+            Assert.False(valid);
+            Assert.Contains(reason, error, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public void PostgreSQL_Should_Only_Be_A_Feed_Authenticated_With_A_User_Name_And_A_Password()
+    {
+        Assert.False(TransportAddress.TryParse(new("postgres://db/orders?outbox=outbox"), false, out _, out _));
+        Assert.Equal([AuthenticationScheme.Basic], TransportSchemes.GetAuthenticationSchemes(TransportSchemes.Postgres));
+    }
+
+    [Fact]
+    public void The_Connection_String_Of_A_PostgreSQL_Feed_Should_Hold_Its_Address_And_Credentials()
+    {
+        // act
+        var connectionString = new Npgsql.NpgsqlConnectionStringBuilder(PostgresTransport.GetConnectionString(TransportAddress.Parse(new("postgres://db.example.com:6432/orders?outbox=outbox&sslmode=verify-full"), true), TransportCredentials.Basic("app", "secret")));
+
+        // assert
+        Assert.Equal("db.example.com", connectionString.Host);
+        Assert.Equal(6432, connectionString.Port);
+        Assert.Equal("orders", connectionString.Database);
+        Assert.Equal("app", connectionString.Username);
+        Assert.Equal("secret", connectionString.Password);
+        Assert.Equal(Npgsql.SslMode.VerifyFull, connectionString.SslMode);
+        Assert.Equal(5432, new Npgsql.NpgsqlConnectionStringBuilder(PostgresTransport.GetConnectionString(TransportAddress.Parse(new("postgres://db/orders?outbox=outbox"), true), null)).Port);
+    }
+
+    [Theory]
+    [InlineData("gateway.tenant-a", "orders-cdc", "cloudstreams_gateway_tenant_a_orders_cdc")]
+    [InlineData("GW", "Feed", "cloudstreams_gw_feed")]
+    public void The_Replication_Slot_Of_A_Feed_Should_Be_Named_After_It_By_Default(string group, string name, string expected)
+    {
+        Assert.Equal(expected, PostgresTransport.GetSlotName(group, name));
+        Assert.True(PostgresTransport.GetSlotName(new string('g', 80), "feed").Length <= 63);
+    }
+
     [Fact]
     public void The_Bridge_Should_Publish_To_The_Ingestion_Endpoint_Of_The_Other_Gateway()
     {

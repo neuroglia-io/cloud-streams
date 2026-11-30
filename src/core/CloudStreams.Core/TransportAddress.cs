@@ -50,6 +50,11 @@ public static class TransportSchemes
     /// Gets the scheme of the addresses of other Cloud Streams gateways: <c>cloudstreams://{host}</c>
     /// </summary>
     public const string CloudStreams = "cloudstreams";
+    /// <summary>
+    /// Gets the scheme of the addresses of PostgreSQL databases, which gateways consume the transactional outbox or the changes of: <c>postgres://{host}/{database}?outbox={table}</c>
+    /// or <c>postgres://{host}/{database}?publication={publication}</c>
+    /// </summary>
+    public const string Postgres = "postgres";
 
     /// <summary>
     /// Gets the schemes of the transports cloud events can be delivered over
@@ -59,7 +64,7 @@ public static class TransportSchemes
     /// <summary>
     /// Gets the schemes of the transports gateways can consume cloud events from
     /// </summary>
-    public static IReadOnlyList<string> Sources { get; } = [Kafka, Nats, Amqp, Amqps];
+    public static IReadOnlyList<string> Sources { get; } = [Kafka, Nats, Amqp, Amqps, Postgres];
 
     /// <summary>
     /// Gets the authentication schemes the transport of the specified scheme supports. See <see cref="Resources.AuthenticationScheme"/>
@@ -73,6 +78,7 @@ public static class TransportSchemes
         Kafka => [Resources.AuthenticationScheme.Basic, Resources.AuthenticationScheme.Bearer, Resources.AuthenticationScheme.OAuth2, Resources.AuthenticationScheme.Oidc],
         Nats => [Resources.AuthenticationScheme.Basic, Resources.AuthenticationScheme.Bearer],
         Amqp or Amqps => [Resources.AuthenticationScheme.Basic, Resources.AuthenticationScheme.Bearer, Resources.AuthenticationScheme.OAuth2, Resources.AuthenticationScheme.Oidc],
+        Postgres => [Resources.AuthenticationScheme.Basic],
         _ => []
     };
 
@@ -104,6 +110,10 @@ public sealed record TransportAddress
     static readonly Regex KafkaTopicPattern = new("^[a-zA-Z0-9._-]{1,249}$", RegexOptions.Compiled);
     static readonly Regex NatsSubjectPattern = new(@"^[^\s.*>]+(\.[^\s.*>]+)*$", RegexOptions.Compiled);
     static readonly Regex NatsSubscriptionPattern = new(@"^([^\s.*>]+|\*)(\.([^\s.*>]+|\*))*(\.>)?$|^>$", RegexOptions.Compiled);
+    static readonly Regex PostgresIdentifierPattern = new("^[A-Za-z_][A-Za-z0-9_]{0,62}$", RegexOptions.Compiled);
+    static readonly Regex PostgresTablePattern = new(@"^([A-Za-z_][A-Za-z0-9_]{0,62}\.)?[A-Za-z_][A-Za-z0-9_]{0,62}$", RegexOptions.Compiled);
+    static readonly Regex PostgresSlotPattern = new("^[a-z0-9_]{1,63}$", RegexOptions.Compiled);
+    static readonly string[] PostgresSslModes = ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"];
 
     TransportAddress(Uri uri, string scheme, IReadOnlyDictionary<string, string> parameters)
     {
@@ -160,7 +170,7 @@ public sealed record TransportAddress
     /// </summary>
     /// <param name="uri">The URI to check</param>
     /// <returns>A boolean indicating whether the URI is the address of a non-HTTP transport</returns>
-    public static bool IsTransport(Uri? uri) => uri != null && uri.IsAbsoluteUri && uri.Scheme is TransportSchemes.Kafka or TransportSchemes.Nats or TransportSchemes.Amqp or TransportSchemes.Amqps or TransportSchemes.CloudStreams;
+    public static bool IsTransport(Uri? uri) => uri != null && uri.IsAbsoluteUri && uri.Scheme is TransportSchemes.Kafka or TransportSchemes.Nats or TransportSchemes.Amqp or TransportSchemes.Amqps or TransportSchemes.CloudStreams or TransportSchemes.Postgres;
 
     /// <summary>
     /// Parses the specified URI as the address of a non-HTTP transport
@@ -222,6 +232,7 @@ public sealed record TransportAddress
             TransportSchemes.Amqp or TransportSchemes.Amqps when consume && parsed.GetParameter("queue") == null => "The 'queue' query parameter must name the queue to consume",
             TransportSchemes.Amqp or TransportSchemes.Amqps when !consume && !parsed.Parameters.ContainsKey("exchange") => "The 'exchange' query parameter must name the exchange to publish to, or be empty for the default exchange, in which case 'routingKey' names the queue",
             TransportSchemes.Amqp or TransportSchemes.Amqps when !consume && string.IsNullOrEmpty(parsed.Parameters["exchange"]) && parsed.GetParameter("routingKey") == null => "The 'routingKey' query parameter must name the queue to publish to, through the default exchange",
+            TransportSchemes.Postgres => ValidatePostgres(parsed),
             _ => null
         };
         if (error != null) return false;
@@ -247,6 +258,25 @@ public sealed record TransportAddress
         return false;
     }
 
+    /// <summary>
+    /// Validates the address of a PostgreSQL feed: its path is the database, and exactly one of its <c>outbox</c> and <c>publication</c> parameters selects what is consumed
+    /// </summary>
+    static string? ValidatePostgres(TransportAddress address)
+    {
+        if (string.IsNullOrEmpty(address.Path) || address.Path.Contains('/')) return "The path must be the name of the database";
+        var outbox = address.GetParameter("outbox");
+        var publication = address.GetParameter("publication");
+        if ((outbox == null) == (publication == null)) return "Exactly one of the 'outbox' and 'publication' query parameters must be set: the outbox table to consume, or the publication whose changes to capture";
+        if (outbox != null && !PostgresTablePattern.IsMatch(outbox)) return $"'{outbox}' is not a table: use [schema.]table, made of letters, digits and underscores";
+        if (publication != null && !PostgresIdentifierPattern.IsMatch(publication)) return $"'{publication}' is not a publication name: it must be made of letters, digits and underscores";
+        if (address.GetParameter("slot") is { } slot && (publication == null || !PostgresSlotPattern.IsMatch(slot))) return publication == null ? "The 'slot' query parameter only applies to a publication" : $"'{slot}' is not a replication slot name: it must be made of lower-case letters, digits and underscores";
+        if (address.GetParameter("keep") is { } keep && (outbox == null || !PostgresIdentifierPattern.IsMatch(keep))) return outbox == null ? "The 'keep' query parameter only applies to an outbox" : $"'{keep}' is not a column name";
+        if (address.GetParameter("notify") is { } notify && (outbox == null || !PostgresIdentifierPattern.IsMatch(notify))) return outbox == null ? "The 'notify' query parameter only applies to an outbox" : $"'{notify}' is not a channel name";
+        if (address.GetParameter("batch") is { } batch && (!int.TryParse(batch, out var size) || size is < 1 or > 10000)) return "The 'batch' query parameter must be between 1 and 10000";
+        if (address.GetParameter("sslmode") is { } sslMode && !PostgresSslModes.Contains(sslMode, StringComparer.OrdinalIgnoreCase)) return $"The SSL mode '{sslMode}' is not supported: use one of {string.Join(", ", PostgresSslModes)}";
+        return null;
+    }
+
     int DefaultPort() => this.Scheme switch
     {
         TransportSchemes.Kafka => 9092,
@@ -254,6 +284,7 @@ public sealed record TransportAddress
         TransportSchemes.Amqp => 5672,
         TransportSchemes.Amqps => 5671,
         TransportSchemes.CloudStreams => this.Tls ? 443 : 80,
+        TransportSchemes.Postgres => 5432,
         _ => -1
     };
 

@@ -17,6 +17,7 @@ using Confluent.Kafka;
 using NATS.Client.Core;
 using NATS.Client.JetStream;
 using NATS.Client.JetStream.Models;
+using Npgsql;
 using Neuroglia.Data.Infrastructure.ResourceOriented;
 using Neuroglia.Eventing.CloudEvents;
 using RabbitMQ.Client;
@@ -358,6 +359,131 @@ public sealed class TransportTests(CloudStreamsFixture fixture, ITestOutputHelpe
         // assert
         Assert.Equal("1", redelivery.Id);
         Assert.All(deliveries, d => Assert.Equal("Bearer redelivery-token", d.Authorization));
+    }
+
+    async Task ExecuteSqlAsync(string sql)
+    {
+        await using var connection = new NpgsqlConnection(fixture.PostgresConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    async Task<T?> QuerySqlAsync<T>(string sql)
+    {
+        await using var connection = new NpgsqlConnection(fixture.PostgresConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        var result = await command.ExecuteScalarAsync();
+        return result is null or DBNull ? default : (T)Convert.ChangeType(result, typeof(T));
+    }
+
+    static async Task WaitUntilAsync(Func<Task<bool>> condition, string description)
+    {
+        using var timeout = new CancellationTokenSource(Timeout);
+        while (!await condition())
+        {
+            if (timeout.IsCancellationRequested) throw new TimeoutException($"Timed out waiting until {description}");
+            await Task.Delay(250);
+        }
+    }
+
+    static string Outboxed(string id, string type) => JsonSerializer.Serialize(new { specversion = "1.0", id, source = "https://e2e.cloud-streams.io/outbox", type, data = new { id } }).Replace("'", "''");
+
+    static AuthenticationPolicy PostgresAuthentication => new() { Basic = new() { Use = new(CloudStreamsFixture.PostgresSecret) } };
+
+    [Fact]
+    public async Task Cloud_Events_Should_Be_Consumed_In_Order_From_A_PostgreSQL_Outbox_And_Its_Rows_Deleted()
+    {
+        // arrange - a trigger notifies the consumer of new rows, so that it does not wait for its next poll
+        var id = Id().Replace('-', '_');
+        var type = $"{id}.placed";
+        await ExecuteSqlAsync($"CREATE TABLE {id} (id bigserial PRIMARY KEY, event jsonb NOT NULL)");
+        await ExecuteSqlAsync($"CREATE FUNCTION {id}_notify() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_notify('{id}', ''); RETURN NULL; END $$");
+        await ExecuteSqlAsync($"CREATE TRIGGER {id}_notify AFTER INSERT ON {id} FOR EACH STATEMENT EXECUTE FUNCTION {id}_notify()");
+        var feed = id.Replace('_', '-');
+        await fixture.Api.Resources.Feeds.CreateAsync(new Feed(new(feed), new() { Endpoint = new(new Uri($"postgres://{fixture.PostgresServer}/orders?outbox=public.{id}&notify={id}&batch=2"), PostgresAuthentication) }));
+        await this.SetFeedAsync(feed);
+
+        // act - the rows are written as an application would, in the transaction of its own changes
+        await ExecuteSqlAsync($"INSERT INTO {id} (event) VALUES ('{Outboxed("o-1", type)}'), ('{Outboxed("o-2", type)}'), ('{Outboxed("o-3", type)}')");
+        var stored = await this.WaitForStoredEventsAsync(type, 3);
+        await WaitUntilAsync(async () => await QuerySqlAsync<long>($"SELECT count(*) FROM {id}") == 0, "the outbox is emptied");
+
+        // assert
+        Assert.Equal(["o-1", "o-2", "o-3"], stored.Select(e => e.Id));
+    }
+
+    [Fact]
+    public async Task The_Rows_Of_A_PostgreSQL_Outbox_Should_Be_Kept_When_A_Column_Marks_Them()
+    {
+        // arrange - without notifications, the outbox is polled
+        var id = Id().Replace('-', '_');
+        var type = $"{id}.placed";
+        await ExecuteSqlAsync($"CREATE TABLE {id} (id bigserial PRIMARY KEY, event jsonb NOT NULL, published_at timestamptz)");
+        var feed = id.Replace('_', '-');
+        await fixture.Api.Resources.Feeds.CreateAsync(new Feed(new(feed), new() { Endpoint = new(new Uri($"postgres://{fixture.PostgresServer}/orders?outbox={id}&keep=published_at"), PostgresAuthentication) }));
+        await this.SetFeedAsync(feed);
+
+        // act
+        await ExecuteSqlAsync($"INSERT INTO {id} (event) VALUES ('{Outboxed("k-1", type)}'), ('{Outboxed("k-2", type)}')");
+        await this.WaitForStoredEventsAsync(type, 2);
+        await WaitUntilAsync(async () => await QuerySqlAsync<long>($"SELECT count(*) FROM {id} WHERE published_at IS NULL") == 0, "the rows are marked");
+
+        // assert - marked rows are not consumed again
+        await Task.Delay(2000);
+        Assert.Equal(["k-1", "k-2"], (await this.WaitForStoredEventsAsync(type, 2)).Select(e => e.Id));
+        Assert.Equal(2, await QuerySqlAsync<long>($"SELECT count(*) FROM {id}"));
+    }
+
+    [Fact]
+    public async Task The_Changes_Of_A_PostgreSQL_Table_Should_Be_Captured_As_Cloud_Events()
+    {
+        // arrange
+        var id = Id().Replace('-', '_');
+        var slot = $"slot_{id}";
+        await ExecuteSqlAsync($"CREATE TABLE {id} (id integer PRIMARY KEY, total numeric NOT NULL, paid boolean NOT NULL, details jsonb)");
+        await ExecuteSqlAsync($"ALTER TABLE {id} REPLICA IDENTITY FULL");
+        await ExecuteSqlAsync($"CREATE PUBLICATION {id} FOR TABLE {id}");
+        var feed = id.Replace('_', '-');
+        await fixture.Api.Resources.Feeds.CreateAsync(new Feed(new(feed), new() { Endpoint = new(new Uri($"postgres://{fixture.PostgresServer}/orders?publication={id}&slot={slot}&typeprefix=e2e."), PostgresAuthentication) }));
+        await this.SetFeedAsync(feed);
+        // changes are captured from the moment the slot exists
+        await WaitUntilAsync(async () => await QuerySqlAsync<bool>($"SELECT active FROM pg_replication_slots WHERE slot_name = '{slot}'"), "the replication slot is streamed");
+
+        try
+        {
+            // act
+            await ExecuteSqlAsync($$"""INSERT INTO {{id}} VALUES (1, 42.5, false, '{"lines": 2}')""");
+            await ExecuteSqlAsync($"UPDATE {id} SET paid = true WHERE id = 1");
+            await ExecuteSqlAsync($"DELETE FROM {id} WHERE id = 1");
+            var inserted = Assert.Single(await this.WaitForStoredEventsAsync($"e2e.public.{id}.insert", 1));
+            var updated = Assert.Single(await this.WaitForStoredEventsAsync($"e2e.public.{id}.update", 1));
+            var deleted = Assert.Single(await this.WaitForStoredEventsAsync($"e2e.public.{id}.delete", 1));
+
+            // assert - columns keep their type, and the full replica identity tells what the row was
+            var insertedData = JsonNode.Parse(JsonSerializer.Serialize(inserted.Data))!;
+            Assert.Equal("1", inserted.Subject);
+            Assert.Equal(42.5m, insertedData["after"]!["total"]!.GetValue<decimal>());
+            Assert.False(insertedData["after"]!["paid"]!.GetValue<bool>());
+            Assert.Equal(2, insertedData["after"]!["details"]!["lines"]!.GetValue<int>());
+            var updatedData = JsonNode.Parse(JsonSerializer.Serialize(updated.Data))!;
+            Assert.False(updatedData["before"]!["paid"]!.GetValue<bool>());
+            Assert.True(updatedData["after"]!["paid"]!.GetValue<bool>());
+            var deletedData = JsonNode.Parse(JsonSerializer.Serialize(deleted.Data))!;
+            Assert.Null(deletedData["after"]);
+            Assert.Equal(1, deletedData["key"]!["id"]!.GetValue<int>());
+            Assert.StartsWith("postgres://", inserted.Source!.OriginalString);
+            // the slot moves past the transactions whose changes have been stored
+            await WaitUntilAsync(async () => await QuerySqlAsync<long>($"SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn)::bigint FROM pg_replication_slots WHERE slot_name = '{slot}'") < 1024 * 1024, "the slot is confirmed");
+        }
+        finally
+        {
+            // a replication slot retains WAL until it is dropped: it is dropped once the feed has stopped streaming it
+            await this.SetFeedAsync(null);
+            await WaitUntilAsync(async () => !await QuerySqlAsync<bool>($"SELECT active FROM pg_replication_slots WHERE slot_name = '{slot}'"), "the replication slot is released");
+            await ExecuteSqlAsync($"SELECT pg_drop_replication_slot('{slot}')");
+        }
     }
 
 }
