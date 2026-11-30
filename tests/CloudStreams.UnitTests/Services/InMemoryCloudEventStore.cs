@@ -117,14 +117,6 @@ public sealed class InMemoryCloudEventStore
     public Task<CloudEventRecord> AppendAsync(CloudEventDescriptor e, CancellationToken cancellationToken = default) => Task.FromResult(this.Publish());
 
     /// <inheritdoc/>
-    public IAsyncEnumerable<string> ListPartitionIdsAsync(CloudEventPartitionType partitionType, CancellationToken cancellationToken = default) => this.PartitionIds.ToAsyncEnumerable();
-
-    /// <summary>
-    /// Gets/sets the partition ids returned by <see cref="ListPartitionIdsAsync"/>, in the order the projection would hold them
-    /// </summary>
-    public List<string> PartitionIds { get; set; } = [];
-
-    /// <inheritdoc/>
     public Task<ulong?> FindOffsetAsync(string? @namespace, DateTimeOffset time, PartitionReference? partition = null, CancellationToken cancellationToken = default)
     {
         lock (this._lock) return Task.FromResult(this._records.FirstOrDefault(r => r.Timestamp >= time)?.Sequence);

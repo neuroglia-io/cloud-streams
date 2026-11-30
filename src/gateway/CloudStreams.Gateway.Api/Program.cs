@@ -114,6 +114,8 @@ app.MapHub<ResourceEventWatchHub>("api/ws/resources/watch").RequireAuthorization
 app.MapHub<CloudEventHub>("api/ws/events").RequireAuthorization(CloudStreamsAuthenticationDefaults.ReadPolicy).WithMetadata(new NamespaceFilteredAttribute());
 app.MapMcp("mcp").RequireAuthorization(CloudStreamsAuthenticationDefaults.ReadPolicy).WithMetadata(new NamespaceFilteredAttribute());
 app.MapCloudStreamsAuthenticationEndpoints();
+// paths of the API that serve nothing are not the dashboard's pages
+app.MapApiNotFound();
 app.MapFallbackToFile("index.html").RequireAuthorization(CloudStreamsAuthenticationDefaults.DashboardPagePolicy);
 
 await app.RunAsync();

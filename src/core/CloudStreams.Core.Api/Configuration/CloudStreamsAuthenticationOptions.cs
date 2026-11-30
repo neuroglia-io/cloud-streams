@@ -163,13 +163,6 @@ public class DashboardAuthenticationOptions
     public virtual DashboardRoleOptions Roles { get; set; } = new();
 
     /// <summary>
-    /// Gets/sets the roles, at least one of which users must have to access the dashboard and the management API, if any
-    /// </summary>
-    /// <remarks>Deprecated: equivalent to <see cref="DashboardRoleOptions.Admins"/>, which it is added to</remarks>
-    [Obsolete("Use 'Roles:Admins' instead")]
-    public virtual List<string> RequiredRoles { get; set; } = [];
-
-    /// <summary>
     /// Gets the level of access granted to the specified user
     /// </summary>
     /// <param name="user">The user to get the level of access of</param>
@@ -195,9 +188,7 @@ public class DashboardAuthenticationOptions
         ArgumentNullException.ThrowIfNull(user);
         if (!this.Enabled) return CloudStreamsAccessLevel.Administer;
         if (user.Identity?.IsAuthenticated != true) return CloudStreamsAccessLevel.None;
-#pragma warning disable CS0618 // Type or member is obsolete
-        var admins = Clean(this.Roles?.Admins).Concat(Clean(this.RequiredRoles)).ToList();
-#pragma warning restore CS0618 // Type or member is obsolete
+        var admins = Clean(this.Roles?.Admins).ToList();
         var operators = Clean(this.Roles?.Operators).ToList();
         var readers = Clean(this.Roles?.Readers).ToList();
         var template = NamespacedRoleTemplate.TryParse(this.Roles?.Namespaced);

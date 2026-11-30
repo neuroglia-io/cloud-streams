@@ -202,14 +202,14 @@ public class InsightQueryTests
     {
         // arrange
         var store = Substitute.For<ICloudEventStore>();
-        store.ListPartitionIdsAsync(CloudEventPartitionType.BySource, Arg.Any<CancellationToken>()).Returns(new[] { "c", "a", "b", "pending" }.ToAsyncEnumerable());
+        var index = new InMemoryPartitionIndex(["c", "a", "b", "pending"]);
         store.GetPartitionMetadataAsync(Arg.Any<string?>(), Arg.Any<PartitionReference>(), Arg.Any<CancellationToken>()).Returns(call =>
         {
             var partition = call.Arg<PartitionReference>()!;
             if (partition.Id == "pending") throw new StreamNotFoundException(partition.Id);
             return new PartitionMetadata() { Type = partition.Type, Id = partition.Id, Length = (ulong)partition.Id[0], FirstEvent = Now.AddDays(-1), LastEvent = Now };
         });
-        var handler = new ListEventPartitionsQueryHandler(store);
+        var handler = new ListEventPartitionsQueryHandler(store, index);
 
         // act
         var first = await handler.HandleAsync(new ListEventPartitionsQuery(CloudEventPartitionType.BySource, maxResults: 2), CancellationToken.None);
@@ -230,7 +230,7 @@ public class InsightQueryTests
     public async Task Listing_Too_Few_Or_Too_Many_Partitions_Should_Be_Refused(int maxResults)
     {
         // act
-        var result = await new ListEventPartitionsQueryHandler(Substitute.For<ICloudEventStore>()).HandleAsync(new ListEventPartitionsQuery(CloudEventPartitionType.BySource, maxResults: maxResults), CancellationToken.None);
+        var result = await new ListEventPartitionsQueryHandler(Substitute.For<ICloudEventStore>(), new InMemoryPartitionIndex()).HandleAsync(new ListEventPartitionsQuery(CloudEventPartitionType.BySource, maxResults: maxResults), CancellationToken.None);
 
         // assert
         Assert.Equal(400, result.Status);

@@ -61,14 +61,12 @@ public class ListEventPartitionIdsQuery(CloudEventPartitionType partitionType, s
 /// <summary>
 /// Represents the service used to handle <see cref="ListEventPartitionIdsQuery"/> instances
 /// </summary>
-/// <param name="eventStore">The service used to store cloud events</param>
-/// <param name="partitionIndex">The index of the partitions cloud events have been published to, if any</param>
+/// <param name="partitionIndex">The index of the partitions cloud events have been published to</param>
 /// <remarks>
-/// Ids are sorted when they are read rather than when they are projected, so that the order applies to every deployment without resetting its projections,
-/// and is the same for every client (see #20). The whole list of ids is held by the projection's state anyway, so sorting it costs little compared to reading it.
+/// The index keeps ids sorted case-insensitively, and serves the requested page directly, instead of loading, sorting and filtering every partition id (see #185).
 /// Pages are keyed by the last id they contain, so a page never skips nor repeats an id because another one has been added in the meantime
 /// </remarks>
-public class ListEventPartitionIdsQueryHandler(ICloudEventStore eventStore, IPartitionIndex? partitionIndex = null)
+public class ListEventPartitionIdsQueryHandler(IPartitionIndex partitionIndex)
     : IQueryHandler<ListEventPartitionIdsQuery, PartitionIdCollection>
 {
 
@@ -78,21 +76,8 @@ public class ListEventPartitionIdsQueryHandler(ICloudEventStore eventStore, IPar
         var maxResults = query.MaxResults ?? PartitionIdCollection.DefaultMaxResults;
         if (maxResults < 1 || maxResults > PartitionIdCollection.MaxResultsLimit) throw BadRequest($"The maximum amount of results must be between 1 and {PartitionIdCollection.MaxResultsLimit}");
         var after = string.IsNullOrWhiteSpace(query.ContinuationToken) ? null : DecodeContinuationToken(query.ContinuationToken);
-        List<string> items;
-        if (partitionIndex != null)
-        {
-            // the index serves the requested page directly, instead of loading, sorting and filtering every partition id (see #185)
-            items = [.. await partitionIndex.ListAsync(query.Namespace, query.PartitionType, query.Prefix, after, maxResults + 1, cancellationToken).ConfigureAwait(false)];
-        }
-        else
-        {
-            // without an index, partitions are listed by the projections of earlier versions, which only listed the partitions of the default namespace
-            IEnumerable<string> ids = query.Namespace != Namespace.DefaultNamespaceName ? [] : (await eventStore.ListPartitionIdsAsync(query.PartitionType, cancellationToken).ToListAsync(cancellationToken).ConfigureAwait(false)).Distinct(StringComparer.Ordinal);
-            if (!string.IsNullOrEmpty(query.Prefix)) ids = ids.Where(id => id.StartsWith(query.Prefix, StringComparison.OrdinalIgnoreCase));
-            ids = ids.Order(PartitionIdCollection.Comparer);
-            if (after != null) ids = ids.Where(id => PartitionIdCollection.Comparer.Compare(id, after) > 0);
-            items = [.. ids.Take(maxResults + 1)];
-        }
+        // one more id than requested is read, to know whether there is a next page
+        List<string> items = [.. await partitionIndex.ListAsync(query.Namespace, query.PartitionType, query.Prefix, after, maxResults + 1, cancellationToken).ConfigureAwait(false)];
         var hasMore = items.Count > maxResults;
         if (hasMore) items.RemoveAt(maxResults);
         return this.Ok(new PartitionIdCollection()

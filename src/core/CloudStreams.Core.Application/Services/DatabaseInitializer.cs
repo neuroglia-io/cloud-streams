@@ -45,8 +45,7 @@ public class DatabaseInitializer(ILoggerFactory loggerFactory, IServiceProvider 
 
     /// <inheritdoc/>
     /// <remarks>
-    /// Definitions stored by an earlier version are replaced when they differ, so that their schema and scope follow the application's. Resources of a kind that
-    /// became namespaced, which earlier versions stored as cluster resources, are moved to the default namespace (see #215)
+    /// Definitions stored by an earlier version are replaced when they differ, so that their schema and scope follow the application's
     /// </remarks>
     protected override async Task SeedAsync(CancellationToken cancellationToken)
     {
@@ -67,7 +66,7 @@ public class DatabaseInitializer(ILoggerFactory loggerFactory, IServiceProvider 
             try
             {
                 await this.UpdateDefinitionAsync(database, serializer, definition, cancellationToken).ConfigureAwait(false);
-                if (definition.Spec.Scope == ResourceScope.Namespaced) await this.MoveClusterResourcesAsync(database, definition, cancellationToken).ConfigureAwait(false);
+
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
@@ -115,35 +114,6 @@ public class DatabaseInitializer(ILoggerFactory loggerFactory, IServiceProvider 
         catch (ProblemDetailsException ex) when (ex.Problem.Status is (int)HttpStatusCode.Conflict or (int)HttpStatusCode.NotModified)
         {
             this._logger.LogDebug("The definition of the resource '{definition}' has been updated concurrently", definition.GetName());
-        }
-    }
-
-    /// <summary>
-    /// Moves the resources of a namespaced kind that are stored as cluster resources to the default namespace
-    /// </summary>
-    /// <param name="database">The <see cref="IDatabase"/> to update</param>
-    /// <param name="definition">The definition of the resources to move</param>
-    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
-    /// <returns>A new awaitable <see cref="Task"/></returns>
-    protected virtual async Task MoveClusterResourcesAsync(IDatabase database, ResourceDefinition definition, CancellationToken cancellationToken)
-    {
-        var group = definition.Spec.Group;
-        var version = definition.Spec.Versions.First(v => v.Storage).Name;
-        var plural = definition.Spec.Names.Plural;
-        var orphans = new List<IResource>();
-        await foreach (var resource in database.GetResourcesAsync(group, version, plural, null, null, cancellationToken).ConfigureAwait(false))
-        {
-            if (string.IsNullOrWhiteSpace(resource.GetNamespace())) orphans.Add(resource);
-        }
-        foreach (var orphan in orphans)
-        {
-            var moved = orphan.ConvertTo<Resource>()!;
-            moved.Metadata.Namespace = Namespace.DefaultNamespaceName;
-            try { await database.CreateResourceAsync(moved, group, version, plural, Namespace.DefaultNamespaceName, false, cancellationToken).ConfigureAwait(false); }
-            catch (ProblemDetailsException ex) when (IsConflict(ex)) { /* moved by another application in the meantime */ }
-            try { await database.DeleteResourceAsync(group, version, plural, orphan.GetName(), null, false, cancellationToken).ConfigureAwait(false); }
-            catch (ProblemDetailsException ex) when (ex.Problem.Status == (int)HttpStatusCode.NotFound) { }
-            this._logger.LogInformation("Moved the {kind} '{name}' to the namespace '{namespace}'", definition.Spec.Names.Kind, orphan.GetName(), Namespace.DefaultNamespaceName);
         }
     }
 

@@ -51,15 +51,6 @@ public interface ICloudEventStore
     Task<PartitionMetadata> GetPartitionMetadataAsync(string? @namespace, PartitionReference partition, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Lists the <see cref="CloudEvent"/> partition ids of the specified type, as the projections of earlier versions listed them, which only listed the partitions of
-    /// the default namespace
-    /// </summary>
-    /// <param name="partitionType">The type of partition to list</param>
-    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
-    /// <returns>A new <see cref="IAsyncEnumerable{T}"/> that contains ids of the partitions of the specified type</returns>
-    IAsyncEnumerable<string> ListPartitionIdsAsync(CloudEventPartitionType partitionType, CancellationToken cancellationToken = default);
-
-    /// <summary>
     /// Finds the offset of the first cloud event recorded at or after the specified time
     /// </summary>
     /// <param name="namespace">The namespace to search the stream of, or null to search the whole stream</param>

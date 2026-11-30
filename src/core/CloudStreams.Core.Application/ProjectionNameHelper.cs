@@ -16,10 +16,6 @@ namespace CloudStreams;
 /// <summary>
 /// Exposes the names of the EventStore projections used by Cloud Streams
 /// </summary>
-/// <remarks>
-/// The partitions of earlier versions, named <c>cloud_events_by_source</c>, <c>cloud_events_by_subject</c> and <c>cloud_events_by_causation_id</c>, spanned every
-/// namespace: they are no longer created, and may be deleted once upgraded (see #215)
-/// </remarks>
 public static class ProjectionNameHelper
 {
 
@@ -52,10 +48,5 @@ public static class ProjectionNameHelper
     /// Gets the name of the projection used to partition the <see cref="CloudEvent"/>s of each namespace by $causationId
     /// </summary>
     public const string PartitionByCausationId = "cloud_events_by_namespaced_causation_id";
-
-    /// <summary>
-    /// Gets the prefix of name of the projection used to gather all <see cref="CloudEvent"/>'s partitions ids
-    /// </summary>
-    public const string CloudEventPartitionsMetadataPrefix = "cloud_events_partition_";
 
 }

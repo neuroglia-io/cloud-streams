@@ -150,7 +150,7 @@ public sealed class CloudEventTraceViewTests
     {
         var html = await RenderAsync("http://localhost/events/trace?id=order-1&source=https%3A%2F%2Forders.example.com");
         var request = Assert.Single(this._requests);
-        Assert.Equal("/api/core/v1/cloud-events/trace", request.RequestUri!.AbsolutePath);
+        Assert.Equal("/api/resources/v1/namespaces/default/cloudevents/trace", request.RequestUri!.AbsolutePath);
         Assert.Contains("id=order-1", request.RequestUri.Query);
         Assert.Contains("source=https%3A%2F%2Forders.example.com", request.RequestUri.Query);
         Assert.Contains("id=\"trace-id\"", html);

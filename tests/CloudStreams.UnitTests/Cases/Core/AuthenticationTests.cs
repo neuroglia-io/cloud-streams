@@ -181,24 +181,6 @@ public class AuthenticationTests
     }
 
     [Fact]
-    public async Task Required_Roles_Should_Be_Enforced()
-    {
-        // arrange
-        var settings = Settings(dashboard: true, ingestion: false);
-        settings["Authentication:Dashboard:RequiredRoles:0"] = "cloud-streams-admin";
-        var (app, client) = await CreateAsync(settings);
-        await using var _ = app;
-
-        // act
-        using var withoutRole = new HttpRequestMessage(HttpMethod.Get, "api/test/resources") { Headers = { Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(Audience, "viewer")) } };
-        using var withRole = new HttpRequestMessage(HttpMethod.Get, "api/test/resources") { Headers = { Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(Audience, "cloud-streams-admin")) } };
-
-        // assert
-        Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(withoutRole)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(withRole)).StatusCode);
-    }
-
-    [Fact]
     public async Task Ingestion_Authentication_Should_Accept_Api_Keys_And_Bearer_Tokens_Independently_Of_The_Dashboard()
     {
         // arrange
@@ -285,19 +267,18 @@ public class AuthenticationTests
     }
 
     [Fact]
-    public async Task Required_Roles_Should_Still_Grant_Administration()
+    public void The_Removed_Required_Roles_Should_Be_Refused_Rather_Than_Ignored()
     {
-        // arrange - the deprecated setting is merged into the admin roles, so that upgrading never opens the API to users who could not access it
+        // arrange - ignored, a configuration that only sets them would grant every signed-in user administration
         var settings = Settings(dashboard: true, ingestion: false);
         settings["Authentication:Dashboard:RequiredRoles:0"] = "cloud-streams-admin";
-        settings["Authentication:Dashboard:Roles:Readers:0"] = "viewer";
-        var (app, client) = await CreateAsync(settings);
-        await using var _ = app;
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings!).Build();
 
-        // act & assert
-        Assert.Equal(HttpStatusCode.OK, await SendAsync(client, HttpMethod.Get, "api/test/resources", CreateToken(Audience, "viewer")));
-        Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(client, HttpMethod.Post, "api/test/resources", CreateToken(Audience, "viewer")));
-        Assert.Equal(HttpStatusCode.OK, await SendAsync(client, HttpMethod.Post, "api/test/resources", CreateToken(Audience, "cloud-streams-admin")));
+        // act
+        var exception = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddCloudStreamsAuthentication(configuration));
+
+        // assert
+        Assert.Contains("'Dashboard:Roles:Admins'", exception.Message);
     }
 
     [Fact]
@@ -472,12 +453,12 @@ public class AuthenticationTests
         Assert.Contains(endpoints, e => e.Route == "POST api/resources/v1/namespaces/{namespace}/subscriptions/{name}/replay");
         Assert.Contains(endpoints, e => e.Route == "POST api/resources/v1/namespaces/{namespace}/subscriptions/{name}/suspend");
         Assert.Contains(endpoints, e => e.Route == "POST api/resources/v1/namespaces/{namespace}/subscriptions/{name}/redeliver" && e.Policies.SequenceEqual([CloudStreamsAuthenticationDefaults.OperatePolicy]));
-        Assert.Contains(endpoints, e => e.Route == "POST api/core/v1/cloud-events/publish" && e.Policies.SequenceEqual([CloudStreamsAuthenticationDefaults.OperatePolicy]));
-        Assert.Contains(endpoints, e => e.Route == "GET api/core/v1/cloud-events/search" && e.Policies.SequenceEqual([CloudStreamsAuthenticationDefaults.ReadPolicy]));
+        Assert.Contains(endpoints, e => e.Route == "POST api/resources/v1/cloudevents/publish" && e.Policies.SequenceEqual([CloudStreamsAuthenticationDefaults.OperatePolicy]));
+        Assert.Contains(endpoints, e => e.Route == "GET api/resources/v1/namespaces/{namespace}/cloudevents/search" && e.Policies.SequenceEqual([CloudStreamsAuthenticationDefaults.ReadPolicy]));
         Assert.Contains(endpoints, e => e.Route == "POST api/resources/v1/namespaces/{namespace}/subscriptions/{name}/skip" && e.Policies.SequenceEqual([CloudStreamsAuthenticationDefaults.OperatePolicy]));
         Assert.Contains(endpoints, e => e.Route == "POST api/resources/v1/namespaces/{namespace}/subscriptions/test" && e.Policies.SequenceEqual([CloudStreamsAuthenticationDefaults.ReadPolicy]));
-        Assert.Contains(endpoints, e => e.Route == "GET api/core/v1/cloud-events/stream/activity");
-        Assert.Contains(endpoints, e => e.Route == "GET api/core/v1/cloud-events/partitions/{type}/metadata");
+        Assert.Contains(endpoints, e => e.Route == "GET api/resources/v1/cloudevents/stream/activity");
+        Assert.Contains(endpoints, e => e.Route == "GET api/resources/v1/namespaces/{namespace}/cloudevents/partitions/{type}/metadata");
     }
 
     [Fact]

@@ -25,7 +25,6 @@ namespace CloudStreams.Core.Api.Hubs;
 /// </remarks>
 /// <param name="controller">The service used to control <see cref="ResourceEventWatchHub"/>s</param>
 /// <param name="authenticationOptions">The options used to configure authentication, which determine the namespaces users may watch the resources of</param>
-[Route("api/resource-management/v1/ws/watch")]
 public class ResourceEventWatchHub(ResourceWatchEventHubController controller, Configuration.CloudStreamsAuthenticationOptions? authenticationOptions = null)
         : Hub<IResourceEventWatchHubClient>, IResourceEventWatchHub
 {

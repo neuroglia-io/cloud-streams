@@ -44,20 +44,4 @@ public interface IPartitionIndex
     /// <returns>The sorted ids of the partitions of the specified type</returns>
     Task<IReadOnlyList<string>> ListAsync(string @namespace, CloudEventPartitionType partitionType, string? prefix, string? after, int maxResults, CancellationToken cancellationToken = default);
 
-    /// <summary>
-    /// Determines whether the index of the specified type of partitions has been initialized, which is to say backfilled from the projections of earlier versions
-    /// </summary>
-    /// <param name="partitionType">The type of partitions to check</param>
-    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
-    /// <returns>A boolean indicating whether or not the index has been initialized</returns>
-    Task<bool> IsInitializedAsync(CloudEventPartitionType partitionType, CancellationToken cancellationToken = default);
-
-    /// <summary>
-    /// Marks the index of the specified type of partitions as initialized
-    /// </summary>
-    /// <param name="partitionType">The type of partitions to mark as initialized</param>
-    /// <param name="cancellationToken">A <see cref="CancellationToken"/></param>
-    /// <returns>A new awaitable <see cref="Task"/></returns>
-    Task MarkInitializedAsync(CloudEventPartitionType partitionType, CancellationToken cancellationToken = default);
-
 }
