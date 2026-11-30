@@ -23,6 +23,7 @@ spec:
 
 - **Subscribers that call back:** set `mode: deferred` on their subscriptions, or on their broker, **before upgrading**. Otherwise, their `202` acknowledges the event, the offset moves past it, and an event their processing later fails is not redelivered.
 - **Subscribers that answer `202` to mean "done":** nothing to do. A subscription suspended, or faulted, by such a subscriber under 1.0 forgets its pending acknowledgement when it restarts, and redelivers that event, which is now acknowledged. A faulted subscription is resumed as usual, e.g. with `kubectl cloud-streams resume`.
+- **Helm 4:** upgrading a Kubernetes-mode release of 1.0.0 with Helm 4, which applies objects server-side, failed with a conflict with the `clusterrole-aggregation-controller` on the `.rules` of the `<release>-broker` and `<release>-addressable-resolver` ClusterRoles. The chart of 1.1 no longer declares the rules of aggregated ClusterRoles, which the controller owns.
 - **Refused combinations:** `mode: deferred` with `batch`, `ordering`, a subscription without `stream`, or a subscriber of another transport than HTTP, and `mode: immediate` with a `timeout`.
 
 ## 0.x to 1.0
