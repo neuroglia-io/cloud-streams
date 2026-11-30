@@ -1,0 +1,353 @@
+---
+// The hero: a live picture of Cloud Streams at work. Publishers send events to a gateway, which appends them to the
+// stream; a broker reads the stream and delivers each event to the subscriptions whose filter it matches, retrying
+// those a subscriber fails, until they're acknowledged.
+const publishers = [
+  { id: 'orders', label: 'orders-api', y: 80 },
+  { id: 'iot', label: 'iot-hub', y: 220 },
+  { id: 'payments', label: 'payments', y: 360 },
+];
+const subscriptions = [
+  { id: 'billing', label: 'billing', transport: 'HTTP', filter: "type LIKE 'order.%'", y: 80 },
+  { id: 'analytics', label: 'analytics', transport: 'Kafka', filter: "source = 'iot-hub'", y: 220 },
+  { id: 'alerts', label: 'alerts', transport: 'Knative', filter: "type = 'payment.failed'", y: 360 },
+];
+---
+<figure class="stream-map not-prose">
+  <div class="overflow-x-auto pb-2 [scrollbar-width:thin]">
+    <svg
+      viewBox="0 0 1260 440"
+      class="min-w-[760px] w-full h-auto select-none"
+      role="img"
+      aria-labelledby="stream-map-title stream-map-desc"
+      data-stream-map
+    >
+      <title id="stream-map-title">Cloud events flowing through Cloud Streams</title>
+      <desc id="stream-map-desc">
+        Three publishers send events to a gateway, which appends them to the stream. A broker reads the stream and
+        delivers each event to the subscriptions whose filter it matches: billing receives the order events, analytics
+        the events of the IoT hub, and alerts the failed payments. Captured payments match no subscription: they're
+        stored, and delivered to nobody.
+      </desc>
+
+      <!-- Lanes -->
+      <g class="lanes" fill="none" stroke-width="2" stroke-linecap="round">
+        {publishers.map((p) => (
+          <path id={`lane-${p.id}`} d={`M 150 ${p.y} C 210 ${p.y}, 200 220, 250 220`} />
+        ))}
+        <path id="lane-stream" d="M 350 220 L 720 220" class="lane-stream" />
+        {subscriptions.map((s) => (
+          <path id={`lane-${s.id}`} d={`M 820 220 C 880 220, 870 ${s.y}, 930 ${s.y} L 1100 ${s.y}`} />
+        ))}
+      </g>
+
+      <!-- The stream: an append-only log, whose offsets advance as events are appended -->
+      <g class="tape">
+        <rect x="368" y="196" width="334" height="48" rx="10" />
+        {Array.from({ length: 15 }, (_, i) => <line x1={392 + i * 20.5} y1="238" x2={392 + i * 20.5} y2={i % 5 === 0 ? 229 : 233} />)}
+        <text x="378" y="184" class="caption">stream</text>
+        <text x="700" y="184" class="caption" text-anchor="end" data-offset>offset 1,041</text>
+      </g>
+
+      <!-- Publishers -->
+      {publishers.map((p) => (
+        <g class="node publisher">
+          <rect x="20" y={p.y - 20} width="130" height="40" rx="20" />
+          <text x="85" y={p.y + 5} text-anchor="middle">{p.label}</text>
+        </g>
+      ))}
+
+      <!-- Gateway and broker -->
+      <g class="node core">
+        <rect x="250" y="194" width="100" height="52" rx="12" />
+        <text x="300" y="225" text-anchor="middle">gateway</text>
+      </g>
+      <g class="node core" data-broker>
+        <rect x="720" y="194" width="100" height="52" rx="12" />
+        <text x="770" y="225" text-anchor="middle">broker</text>
+      </g>
+
+      <!-- Subscriptions and their subscribers -->
+      {subscriptions.map((s) => (
+        <g class="subscription" data-subscriber={s.id}>
+          <text x={932} y={s.y - 10} class="filter" text-anchor="start">{s.filter}</text>
+          <rect x="1100" y={s.y - 24} width="140" height="48" rx="10" class="subscriber" />
+          <text x="1170" y={s.y - 2} text-anchor="middle" class="subscriber-name">{s.label}</text>
+          <text x="1170" y={s.y + 14} text-anchor="middle" class="subscriber-transport">{s.transport}</text>
+        </g>
+      ))}
+
+      <g data-tokens></g>
+    </svg>
+  </div>
+  <figcaption class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-base-content/60">
+    <span class="flex items-center gap-1.5"><i class="dot bg-[#4dcef3]"></i>order events</span>
+    <span class="flex items-center gap-1.5"><i class="dot bg-[#a796ff]"></i>sensor readings</span>
+    <span class="flex items-center gap-1.5"><i class="dot bg-[#5fd3a5]"></i>payments</span>
+    <span class="flex items-center gap-1.5"><i class="dot ring-2 ring-[#ffb547]"></i>acknowledged</span>
+    <span class="flex items-center gap-1.5"><i class="dot ring-2 ring-[#ff7a6b]"></i>failed, then retried</span>
+  </figcaption>
+</figure>
+
+<style>
+  .stream-map svg {
+    font-family: var(--font-mono);
+  }
+  .lanes path {
+    stroke: color-mix(in oklab, var(--color-base-content) 16%, transparent);
+  }
+  .lanes .lane-stream {
+    stroke: transparent;
+  }
+  .tape rect {
+    fill: color-mix(in oklab, var(--color-primary) 7%, var(--color-base-100));
+    stroke: color-mix(in oklab, var(--color-primary) 45%, transparent);
+    stroke-width: 1.5;
+  }
+  .tape line {
+    stroke: color-mix(in oklab, var(--color-primary) 40%, transparent);
+    stroke-width: 1;
+  }
+  .caption {
+    fill: color-mix(in oklab, var(--color-base-content) 60%, transparent);
+    font-size: 13px;
+  }
+  .node rect {
+    fill: var(--color-base-200);
+    stroke: color-mix(in oklab, var(--color-base-content) 22%, transparent);
+    stroke-width: 1.5;
+  }
+  .node text {
+    fill: var(--color-base-content);
+    font-size: 14px;
+  }
+  .node.core rect {
+    stroke: var(--color-primary);
+    stroke-width: 2;
+  }
+  .node.core text {
+    font-family: var(--font-display);
+    font-size: 17px;
+    font-weight: 600;
+  }
+  .filter {
+    fill: color-mix(in oklab, var(--color-primary) 85%, var(--color-base-content));
+    font-size: 11.5px;
+  }
+  .subscriber {
+    fill: var(--color-base-200);
+    stroke: color-mix(in oklab, var(--color-base-content) 22%, transparent);
+    stroke-width: 1.5;
+    transition: stroke 0.25s, fill 0.25s;
+  }
+  .subscription.acked .subscriber {
+    stroke: #ffb547;
+    fill: color-mix(in oklab, #ffb547 14%, var(--color-base-200));
+  }
+  .subscription.failed .subscriber {
+    stroke: #ff7a6b;
+    fill: color-mix(in oklab, #ff7a6b 14%, var(--color-base-200));
+  }
+  .subscriber-name {
+    fill: var(--color-base-content);
+    font-family: var(--font-display);
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .subscriber-transport {
+    fill: color-mix(in oklab, var(--color-base-content) 60%, transparent);
+    font-size: 11px;
+  }
+  .dot {
+    display: inline-block;
+    width: 0.6rem;
+    height: 0.6rem;
+    border-radius: 999px;
+  }
+  :global(.stream-token-label) {
+    font-size: 11px;
+    fill: color-mix(in oklab, var(--color-base-content) 80%, transparent);
+  }
+</style>
+
+<script>
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+
+  type Event = { type: string; source: string; color: string };
+  type Leg = { lane: string; duration: number; label?: string };
+  type Token = {
+    event: Event;
+    legs: Leg[];
+    leg: number;
+    elapsed: number;
+    pause: number;
+    element: SVGGElement;
+    label?: SVGTextElement;
+    onLegEnd: (token: Token) => Leg[] | void;
+    failing?: boolean;
+  };
+
+  const EVENTS: Record<string, Event[]> = {
+    orders: [
+      { type: 'order.placed', source: 'orders-api', color: '#4dcef3' },
+      { type: 'order.shipped', source: 'orders-api', color: '#4dcef3' },
+    ],
+    iot: [{ type: 'sensor.reading', source: 'iot-hub', color: '#a796ff' }],
+    payments: [
+      { type: 'payment.captured', source: 'payments', color: '#5fd3a5' },
+      { type: 'payment.failed', source: 'payments', color: '#5fd3a5' },
+    ],
+  };
+
+  // The filters of the subscriptions, as drawn: billing takes the orders, analytics the hub, alerts the failures
+  const SUBSCRIPTIONS: { id: string; matches: (e: Event) => boolean }[] = [
+    { id: 'billing', matches: (e) => e.type.startsWith('order.') },
+    { id: 'analytics', matches: (e) => e.source === 'iot-hub' },
+    { id: 'alerts', matches: (e) => e.type === 'payment.failed' },
+  ];
+
+  const start = (svg: SVGSVGElement) => {
+    const layer = svg.querySelector<SVGGElement>('[data-tokens]')!;
+    const offsetText = svg.querySelector<SVGTextElement>('[data-offset]')!;
+    const lanes = new Map<string, { path: SVGPathElement; length: number }>();
+    svg.querySelectorAll<SVGPathElement>('path[id^="lane-"]').forEach((path) => {
+      lanes.set(path.id.slice(5), { path, length: path.getTotalLength() });
+    });
+    let tokens: Token[] = [];
+    let offset = 1041;
+    let sinceEmit = 0;
+    let nextEmit = 300;
+    let emitted = 0;
+
+    const flash = (id: string, state: 'acked' | 'failed') => {
+      const subscriber = svg.querySelector(`[data-subscriber="${id}"]`);
+      if (!subscriber) return;
+      subscriber.classList.remove('acked', 'failed');
+      subscriber.classList.add(state);
+      window.setTimeout(() => subscriber.classList.remove(state), 420);
+    };
+
+    const createToken = (event: Event, legs: Leg[], onLegEnd: Token['onLegEnd']): Token => {
+      const element = document.createElementNS(SVG_NS, 'g');
+      const circle = document.createElementNS(SVG_NS, 'circle');
+      circle.setAttribute('r', '7');
+      circle.setAttribute('fill', event.color);
+      circle.setAttribute('stroke', 'var(--color-base-100)');
+      circle.setAttribute('stroke-width', '2');
+      element.appendChild(circle);
+      layer.appendChild(element);
+      const token: Token = { event, legs, leg: 0, elapsed: 0, pause: 0, element, onLegEnd };
+      tokens.push(token);
+      return token;
+    };
+
+    // An event delivered to one subscription: its own token, which fails once in a while, then is retried
+    const deliver = (event: Event, subscription: string) => {
+      const failing = Math.random() < (subscription === 'alerts' ? 0.5 : 0.12);
+      const token = createToken(event, [{ lane: subscription, duration: 1300 }], (t) => {
+        if (t.failing) {
+          flash(subscription, 'failed');
+          t.failing = false;
+          t.pause = 650;
+          t.element.firstElementChild?.setAttribute('stroke', '#ff7a6b');
+          return [{ lane: subscription, duration: 700, label: 'retry' }];
+        }
+        flash(subscription, 'acked');
+      });
+      token.failing = failing;
+    };
+
+    const emit = () => {
+      const keys = Object.keys(EVENTS);
+      const publisher = keys[emitted % keys.length];
+      const choices = EVENTS[publisher];
+      const event = choices[Math.floor(Math.random() * choices.length)];
+      emitted++;
+      createToken(event, [{ lane: publisher, duration: 1100 }, { lane: 'stream', duration: 2200 }], (t) => {
+        if (t.leg === 0) {
+          // Appended to the stream: the offset advances, and the event shows its type on the tape
+          offset++;
+          offsetText.textContent = `offset ${offset.toLocaleString('en-US')}`;
+          const label = document.createElementNS(SVG_NS, 'text');
+          label.setAttribute('class', 'stream-token-label');
+          label.setAttribute('text-anchor', 'middle');
+          label.textContent = t.event.type;
+          t.element.appendChild(label);
+          t.label = label;
+          t.pause = 120;
+          return;
+        }
+        // Read by the broker: delivered to every subscription whose filter matches, or to nobody
+        SUBSCRIPTIONS.filter((s) => s.matches(t.event)).forEach((s) => deliver(t.event, s.id));
+      });
+    };
+
+    const place = (token: Token) => {
+      const leg = token.legs[token.leg];
+      const lane = lanes.get(leg.lane)!;
+      const progress = Math.min(1, token.elapsed / leg.duration);
+      const eased = progress < 0.5 ? 2 * progress * progress : 1 - Math.pow(-2 * progress + 2, 2) / 2;
+      const point = lane.path.getPointAtLength((leg.label === 'retry' ? 1 - 0.18 * Math.sin(Math.PI * eased) : eased) * lane.length);
+      token.element.setAttribute('transform', `translate(${point.x.toFixed(1)} ${point.y.toFixed(1)})`);
+      if (token.label) {
+        token.label.setAttribute('y', '-14');
+        const inTape = leg.lane === 'stream' && progress > 0.04 && progress < 0.96;
+        token.label.style.opacity = inTape ? '1' : '0';
+      }
+    };
+
+    const step = (delta: number) => {
+      sinceEmit += delta;
+      if (sinceEmit >= nextEmit) {
+        sinceEmit = 0;
+        nextEmit = 650 + Math.random() * 500;
+        emit();
+      }
+      const done: Token[] = [];
+      for (const token of tokens) {
+        if (token.pause > 0) {
+          token.pause -= delta;
+          continue;
+        }
+        token.elapsed += delta;
+        const leg = token.legs[token.leg];
+        if (token.elapsed >= leg.duration) {
+          const more = token.onLegEnd(token);
+          if (more) token.legs.push(...more);
+          if (token.leg + 1 < token.legs.length) {
+            token.leg++;
+            token.elapsed = 0;
+          } else {
+            done.push(token);
+            continue;
+          }
+        }
+        place(token);
+      }
+      if (done.length) {
+        done.forEach((t) => t.element.remove());
+        tokens = tokens.filter((t) => !done.includes(t));
+      }
+    };
+
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (reduced.matches) {
+      // A still frame of the stream at work, rather than an animation
+      for (let i = 0; i < 260; i++) step(1000 / 30);
+      return;
+    }
+
+    let visible = true;
+    let last = 0;
+    new IntersectionObserver(([entry]) => (visible = entry.isIntersecting)).observe(svg);
+    const frame = (now: number) => {
+      const delta = last ? Math.min(now - last, 64) : 16;
+      last = now;
+      if (visible && !document.hidden) step(delta);
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  };
+
+  document.querySelectorAll<SVGSVGElement>('[data-stream-map]').forEach(start);
+</script>

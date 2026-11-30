@@ -1,0 +1,35 @@
+---
+import { SITE_DESCRIPTION, SITE_TITLE } from '../consts';
+import { href } from '../utils/url';
+import '../styles/site.css';
+
+interface Props {
+  title?: string;
+  description?: string;
+  image?: string;
+}
+
+const { title, description = SITE_DESCRIPTION, image = 'og.png' } = Astro.props;
+const pageTitle = title ? `${title} | ${SITE_TITLE}` : `${SITE_TITLE}: cloud events, stored and delivered`;
+const canonical = new URL(Astro.url.pathname, Astro.site);
+const imageUrl = new URL(href(image), Astro.site);
+---
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="generator" content={Astro.generator} />
+<link rel="icon" type="image/svg+xml" href={href('favicon.svg')} />
+<meta name="theme-color" content="#081b33" />
+<link rel="canonical" href={canonical} />
+<title>{pageTitle}</title>
+<meta name="description" content={description} />
+<meta property="og:type" content="website" />
+<meta property="og:url" content={canonical} />
+<meta property="og:title" content={pageTitle} />
+<meta property="og:description" content={description} />
+<meta property="og:image" content={imageUrl} />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content={pageTitle} />
+<meta name="twitter:description" content={description} />
+<meta name="twitter:image" content={imageUrl} />
+<link rel="sitemap" href={href('sitemap-index.xml')} />
+<link rel="alternate" type="application/rss+xml" title={`${SITE_TITLE} blog`} href={href('rss.xml')} />

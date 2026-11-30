@@ -1,0 +1,32 @@
+---
+import DocsLayout from '../../layouts/DocsLayout.astro';
+import { WIKI_PAGES } from '../../wiki.mjs';
+import { href } from '../../utils/url';
+
+const groups = [
+  { name: 'Start', text: 'Run Cloud Streams, and learn its vocabulary.' },
+  { name: 'Use', text: 'Decide what is published, and what each subscriber receives, how.' },
+  { name: 'Run', text: 'Secure, deploy and operate it.' },
+  { name: 'Reference', text: 'Every API, for programs and agents.' },
+];
+---
+<DocsLayout title="Documentation" description="Everything Cloud Streams does, and how to make it do it.">
+  <div class="not-prose space-y-12">
+    {groups.map((group) => (
+      <section>
+        <h2 class="text-2xl font-bold">{group.name}</h2>
+        <p class="mt-1 text-base-content/70">{group.text}</p>
+        <ul class="mt-5 grid gap-3 sm:grid-cols-2">
+          {WIKI_PAGES.filter((p) => p.group === group.name).map((p) => (
+            <li>
+              <a href={href(`docs/${p.slug}/`)} class="group block h-full rounded-xl border border-base-300 p-5 hover:border-primary/60">
+                <span class="font-display text-lg font-semibold group-hover:text-primary">{p.title}</span>
+                <span class="mt-1 block text-sm text-base-content/70">{p.summary}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </section>
+    ))}
+  </div>
+</DocsLayout>

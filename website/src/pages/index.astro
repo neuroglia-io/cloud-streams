@@ -1,0 +1,241 @@
+---
+import { Code } from 'astro:components';
+import { getCollection } from 'astro:content';
+import Layout from '../layouts/Layout.astro';
+import StreamMap from '../components/StreamMap.astro';
+import FilterPlayground from '../components/FilterPlayground.tsx';
+import Transports from '../components/Transports.astro';
+import { GITHUB_URL } from '../consts';
+import { formatDate, href } from '../utils/url';
+
+const posts = (await getCollection('blog')).sort((a, b) => b.data.date.valueOf() - a.data.date.valueOf());
+const latestRelease = posts.find((p) => p.data.tags.includes('release'));
+
+const journey = [
+  { title: 'Publish', text: 'Publishers post cloud events to a gateway over HTTP, or the gateway consumes them from Kafka, NATS, AMQP, the clouds or a PostgreSQL outbox.', link: 'docs/ingestion/' },
+  { title: 'Admit', text: 'The gateway checks who may publish what, validates events against the schema registry, and refuses the rest with a reason.', link: 'docs/ingestion/#admission' },
+  { title: 'Store', text: 'Admitted events are appended to the stream of their namespace in KurrentDB, in order, and indexed into partitions by source, subject or type.', link: 'docs/concepts/#streams' },
+  { title: 'Filter and transform', text: 'A broker reads the stream for each subscription, keeps the events its filter matches, and reshapes them with jq or a webhook.', link: 'docs/subscriptions/' },
+  { title: 'Deliver', text: 'Events go to their subscriber, retried with backoff until acknowledged, signed if asked, in order where it matters, or set aside as dead letters.', link: 'docs/delivery/' },
+];
+
+const subscriptionYaml = `apiVersion: cloud-streams.io/v1
+kind: Subscription
+metadata:
+  name: billing
+  namespace: orders
+spec:
+  filter:
+    type: sql
+    sql: type LIKE 'order.%' AND region IN ('eu', 'uk')
+  mutation:
+    type: expression
+    expression: '\${ .data |= del(.creditCard) }'
+  stream:
+    offset: 0                  # deliver everything from the start, then keep up
+  subscriber:
+    endpoint: https://billing.example.com/events
+  deadLetter: {}`;
+
+const publishShell = `curl -X POST http://localhost:8080/api/events/pub \\
+  -H 'Content-Type: application/cloudevents+json' \\
+  -d '{
+    "specversion": "1.0",
+    "id": "order-42-placed",
+    "source": "https://orders.example.com",
+    "type": "order.placed",
+    "region": "eu",
+    "data": { "total": 42 }
+  }'`;
+
+const operateShell = `kubectl cloud-streams get subscriptions -n orders    # phase, lag and faulted offset
+kubectl cloud-streams trace order-42-placed -n orders  # what each subscription did with it
+kubectl cloud-streams replay billing -n orders --from 2026-11-28T00:00:00Z
+kubectl cloud-streams dead-letters billing -n orders`;
+
+const runShell = `git clone https://github.com/neuroglia-io/cloud-streams.git
+cd cloud-streams
+docker compose -f deployments/docker-compose/docker-compose.yml up --build`;
+
+const helmShell = `helm install cloud-streams oci://ghcr.io/neuroglia-io/charts/cloud-streams \\
+  --set kurrentdb.connectionString='kurrentdb://kurrentdb:2113?tls=false' \\
+  --set redis.connectionString='redis:6379'`;
+
+const examples = [
+  { id: 'subscribe', label: 'Subscribe', caption: 'A subscription, declared as a resource: applied with kubectl, the API, the dashboard or MCP.', code: subscriptionYaml, lang: 'yaml' },
+  { id: 'publish', label: 'Publish', caption: 'Any HTTP client publishes: a cloud event, in structured mode, to the gateway.', code: publishShell, lang: 'shell' },
+  { id: 'operate', label: 'Operate', caption: 'The kubectl plugin follows subscriptions, traces events and replays history.', code: operateShell, lang: 'shell' },
+] as const;
+
+const capabilities = [
+  { title: 'Replay from any point in time', text: 'Events are kept, not consumed. Replay a subscription from the start, an offset or a date, to rebuild a read model or recover from a bad deploy.', link: 'docs/subscriptions/#replay' },
+  { title: 'Dead letters, not dead ends', text: 'An event a subscriber keeps refusing is set aside with its error, to inspect and redeliver once the subscriber is fixed.', link: 'docs/delivery/' },
+  { title: 'Signed deliveries', text: 'Deliveries carry Standard Webhooks signatures that subscribers verify with off-the-shelf libraries. Gateways verify publishers the same way.', link: 'docs/delivery/#signed-deliveries' },
+  { title: 'Namespaces', text: 'Tenants, teams and environments get their own streams, subscriptions, secrets and roles, on one deployment.', link: 'docs/namespaces/' },
+  { title: 'Kubernetes native', text: 'Custom resources, an operator, a kubectl plugin, and lag metrics for an autoscaler to scale brokers on. Or run it anywhere with Docker.', link: 'docs/kubernetes/' },
+  { title: 'Ask your agent', text: 'An MCP server lets AI agents search and trace events and operate subscriptions, under the same roles as the API.', link: 'docs/api-reference/#mcp' },
+];
+---
+<Layout>
+  <!-- Hero: the stream at work -->
+  <section class="water relative overflow-hidden">
+    <div class="mx-auto max-w-7xl px-4 pb-10 pt-14 sm:px-6 md:pt-20">
+      {latestRelease && (
+        <a href={href(`blog/${latestRelease.id}/`)} class="group inline-flex items-center gap-2 rounded-full border border-base-300 bg-base-200/70 py-1 pl-1 pr-3.5 text-sm hover:border-primary/60">
+          <span class="rounded-full bg-accent px-2.5 py-0.5 text-xs font-semibold text-accent-content">New</span>
+          <span class="text-base-content/80 group-hover:text-base-content">{latestRelease.data.title}{latestRelease.data.teaser && `: ${latestRelease.data.teaser}`}</span>
+        </a>
+      )}
+      <h1 class="mt-7 max-w-5xl text-[clamp(2.6rem,6.4vw,5.4rem)] font-bold leading-[0.98]">
+        Every cloud event, kept in order and delivered where it belongs.
+      </h1>
+      <p class="mt-7 max-w-2xl text-lg leading-relaxed text-base-content/80">
+        Cloud Streams is an open source broker for <a class="link link-primary" href="https://cloudevents.io/">CloudEvents</a>.
+        It stores every event your services publish, then delivers each one to the subscribers that want it:
+        filtered, reshaped, retried until acknowledged, and replayable whenever you need it again.
+      </p>
+      <div class="mt-9 flex flex-wrap gap-3">
+        <a href={href('docs/getting-started/')} class="btn btn-primary btn-lg">Get started</a>
+        <a href={href('docs/')} class="btn btn-outline btn-lg border-base-300">Read the docs</a>
+        <a href={GITHUB_URL} class="btn btn-ghost btn-lg">GitHub</a>
+      </div>
+      <div class="mt-14 rounded-2xl border border-base-300/70 bg-base-100/60 p-4 backdrop-blur-sm sm:p-6">
+        <StreamMap />
+      </div>
+    </div>
+  </section>
+
+  <!-- The journey of an event: a sequence, so its steps are numbered -->
+  <section class="border-t border-base-300/60">
+    <div class="mx-auto max-w-7xl px-4 py-20 sm:px-6">
+      <h2 class="max-w-2xl text-4xl font-bold leading-tight">The journey of an event</h2>
+      <p class="mt-4 max-w-2xl text-base-content/75">From the moment it's published to the moment a subscriber acknowledges it, an event goes through five steps, each of which you configure with resources.</p>
+      <ol class="journey mt-12 grid gap-8 md:grid-cols-5 md:gap-6">
+        {journey.map((step, i) => (
+          <li class="relative">
+            <div class="flex items-center gap-3">
+              <span class="step-number font-display text-sm font-semibold" aria-hidden="true">{i + 1}</span>
+              <span class="step-line hidden h-px flex-1 md:block" aria-hidden="true"></span>
+            </div>
+            <h3 class="mt-4 text-xl font-semibold">{step.title}</h3>
+            <p class="mt-2 text-sm leading-relaxed text-base-content/75">{step.text}</p>
+            <a class="link link-primary mt-3 inline-block text-sm" href={href(step.link)}>How {step.title.toLowerCase()} works</a>
+          </li>
+        ))}
+      </ol>
+    </div>
+  </section>
+
+  <!-- The playground -->
+  <section id="playground" class="border-t border-base-300/60 bg-base-200/40">
+    <div class="mx-auto max-w-7xl px-4 py-20 sm:px-6">
+      <div class="grid gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-6">
+        <div>
+          <h2 class="text-4xl font-bold leading-tight">Choose what each subscriber receives</h2>
+        </div>
+        <p class="self-end text-base-content/75">
+          A subscription's filter decides which events it delivers. Edit the filter, or pick an example, and watch which of
+          these eight events would reach the subscriber. An attribute an event lacks is an error, so the filter checks for it with <code class="font-mono text-sm">EXISTS</code>.
+        </p>
+      </div>
+      <div class="mt-10">
+        <FilterPlayground client:visible filtersHref={href('docs/subscriptions/#filters')} />
+      </div>
+    </div>
+  </section>
+
+  <!-- Declare it -->
+  <section class="border-t border-base-300/60">
+    <div class="mx-auto grid max-w-7xl gap-10 px-4 py-20 sm:px-6 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)]">
+      <div>
+        <h2 class="text-4xl font-bold leading-tight">Declared as resources, run by the platform</h2>
+        <p class="mt-4 text-base-content/75">
+          Subscriptions, gateways, brokers and sinks are resources, in the manner of Kubernetes objects. Keep them in Git,
+          apply them with the tools you already use, and let Cloud Streams reconcile them.
+        </p>
+      </div>
+      <div class="tabs tabs-lift min-w-0" role="tablist">
+        {examples.map((example, i) => (
+          <>
+            <input type="radio" name="examples" class="tab font-medium" aria-label={example.label} checked={i === 0} />
+            <div class="tab-content min-w-0 border-base-300 bg-base-100 p-4 sm:p-5">
+              <p class="mb-3 text-sm text-base-content/70">{example.caption}</p>
+              <Code code={example.code} lang={example.lang} themes={{ light: 'github-light', dark: 'github-dark-dimmed' }} wrap />
+            </div>
+          </>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <!-- Transports -->
+  <section class="border-t border-base-300/60 bg-base-200/40">
+    <div class="mx-auto max-w-7xl px-4 py-20 sm:px-6">
+      <h2 class="max-w-3xl text-4xl font-bold leading-tight">Speaks the transports you already run</h2>
+      <p class="mt-4 max-w-2xl text-base-content/75">Credentials come from secrets or workload identity, never from addresses. The scheme of a subscriber's address selects its transport.</p>
+      <div class="mt-12"><Transports /></div>
+    </div>
+  </section>
+
+  <!-- Capabilities -->
+  <section class="border-t border-base-300/60">
+    <div class="mx-auto max-w-7xl px-4 py-20 sm:px-6">
+      <h2 class="max-w-3xl text-4xl font-bold leading-tight">Built for the day something goes wrong</h2>
+      <dl class="mt-12 grid gap-x-10 gap-y-12 sm:grid-cols-2 lg:grid-cols-3">
+        {capabilities.map((capability) => (
+          <div class="border-t-2 border-primary/50 pt-5">
+            <dt class="text-xl font-semibold">{capability.title}</dt>
+            <dd class="mt-2 text-sm leading-relaxed text-base-content/75">
+              {capability.text}
+              <a class="link link-primary mt-3 block" href={href(capability.link)}>Learn more<span class="sr-only"> about {capability.title.toLowerCase()}</span></a>
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  </section>
+
+  <!-- Run it -->
+  <section class="water border-t border-base-300/60">
+    <div class="mx-auto grid max-w-7xl gap-12 px-4 py-20 sm:px-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+      <div class="min-w-0">
+        <h2 class="text-4xl font-bold leading-tight">Running in two minutes</h2>
+        <p class="mt-4 max-w-xl text-base-content/75">Docker Compose starts a gateway, a broker, KurrentDB and Redis, with the dashboard at <code class="font-mono text-sm">http://localhost:8080</code>.</p>
+        <div class="mt-6"><Code code={runShell} lang="shell" themes={{ light: 'github-light', dark: 'github-dark-dimmed' }} wrap /></div>
+        <p class="mt-6 text-base-content/75">On Kubernetes, install the chart and point it at your KurrentDB and Redis:</p>
+        <div class="mt-4"><Code code={helmShell} lang="shell" themes={{ light: 'github-light', dark: 'github-dark-dimmed' }} wrap /></div>
+        <a href={href('docs/getting-started/')} class="btn btn-primary mt-8">Follow the getting started guide</a>
+      </div>
+      <div>
+        <h2 class="text-2xl font-bold">From the blog</h2>
+        <ul class="mt-6 divide-y divide-base-300/70 border-y border-base-300/70">
+          {posts.slice(0, 3).map((post) => (
+            <li>
+              <a href={href(`blog/${post.id}/`)} class="group block py-5">
+                <time class="text-xs text-base-content/60" datetime={post.data.date.toISOString()}>{formatDate(post.data.date)}</time>
+                <span class="mt-1 block font-display text-lg font-semibold group-hover:text-primary">{post.data.title}</span>
+                <span class="mt-1 block text-sm text-base-content/70">{post.data.description}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+        <a class="link link-primary mt-6 inline-block text-sm" href={href('blog/')}>All posts</a>
+      </div>
+    </div>
+  </section>
+</Layout>
+
+<style>
+  .step-number {
+    display: inline-grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 999px;
+    border: 1.5px solid var(--color-primary);
+    color: var(--color-primary);
+  }
+  .step-line {
+    background: linear-gradient(to right, color-mix(in oklab, var(--color-primary) 50%, transparent), transparent);
+  }
+</style>

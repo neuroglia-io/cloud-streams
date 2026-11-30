@@ -1,0 +1,18 @@
+---
+import { getCollection, render } from 'astro:content';
+import DocsLayout from '../../layouts/DocsLayout.astro';
+import { WIKI_PAGES } from '../../wiki.mjs';
+import { WIKI_URL } from '../../consts';
+
+export async function getStaticPaths() {
+  const docs = await getCollection('docs');
+  return docs.map((doc) => ({ params: { slug: doc.id }, props: { doc } }));
+}
+
+const { doc } = Astro.props;
+const page = WIKI_PAGES.find((p) => p.slug === doc.id)!;
+const { Content, headings } = await render(doc);
+---
+<DocsLayout title={page.title} description={page.summary} slug={page.slug} headings={headings} editUrl={`${WIKI_URL}/${page.page}/_edit`}>
+  <Content />
+</DocsLayout>

@@ -1,0 +1,29 @@
+---
+import { getCollection } from 'astro:content';
+import Layout from '../../layouts/Layout.astro';
+import { formatDate, href } from '../../utils/url';
+
+const posts = (await getCollection('blog')).sort((a, b) => b.data.date.valueOf() - a.data.date.valueOf());
+---
+<Layout title="Blog" description="Releases and news of Cloud Streams.">
+  <div class="mx-auto max-w-3xl px-4 py-16 sm:px-6">
+    <h1 class="text-5xl font-bold">Blog</h1>
+    <p class="mt-4 text-lg text-base-content/70">
+      What each release brings, and news of the project. Follow it with the <a class="link link-primary" href={href('rss.xml')}>RSS feed</a>.
+    </p>
+    <ol class="mt-12 divide-y divide-base-300/70 border-y border-base-300/70">
+      {posts.map((post) => (
+        <li>
+          <a href={href(`blog/${post.id}/`)} class="group block py-7">
+            <div class="flex items-center gap-3 text-xs text-base-content/60">
+              <time datetime={post.data.date.toISOString()}>{formatDate(post.data.date)}</time>
+              {post.data.tags.map((tag) => <span class="rounded-full border border-base-300 px-2 py-0.5">{tag}</span>)}
+            </div>
+            <h2 class="mt-2 text-2xl font-bold group-hover:text-primary">{post.data.title}</h2>
+            <p class="mt-2 text-base-content/75">{post.data.description}</p>
+          </a>
+        </li>
+      ))}
+    </ol>
+  </div>
+</Layout>

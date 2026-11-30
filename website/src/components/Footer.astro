@@ -1,0 +1,45 @@
+---
+import Logo from './Logo.astro';
+import { GITHUB_URL, NEUROGLIA_URL, RELEASES_URL, UPGRADING_URL, WIKI_URL } from '../consts';
+import { href } from '../utils/url';
+
+const columns = [
+  { title: 'Learn', links: [
+    { label: 'Getting started', url: href('docs/getting-started/') },
+    { label: 'Concepts', url: href('docs/concepts/') },
+    { label: 'API reference', url: href('docs/api-reference/') },
+    { label: 'Upgrading', url: UPGRADING_URL },
+  ] },
+  { title: 'Follow', links: [
+    { label: 'Blog', url: href('blog/') },
+    { label: 'RSS feed', url: href('rss.xml') },
+    { label: 'Releases', url: RELEASES_URL },
+  ] },
+  { title: 'Contribute', links: [
+    { label: 'Source code', url: GITHUB_URL },
+    { label: 'Issues', url: `${GITHUB_URL}/issues` },
+    { label: 'Wiki', url: WIKI_URL },
+  ] },
+];
+---
+<footer class="border-t border-base-300/60 bg-base-200/40">
+  <div class="mx-auto grid max-w-7xl gap-10 px-4 py-14 sm:px-6 md:grid-cols-[1.4fr_repeat(3,1fr)]">
+    <div class="max-w-xs">
+      <a href={href()} class="flex items-center gap-2.5">
+        <Logo class="h-8 w-8" />
+        <span class="font-display text-lg font-semibold">Cloud Streams</span>
+      </a>
+      <p class="mt-4 text-sm text-base-content/70">
+        Open source under the Apache 2.0 license, made by <a class="link link-hover" href={NEUROGLIA_URL}>Neuroglia</a>.
+      </p>
+    </div>
+    {columns.map((column) => (
+      <div>
+        <h2 class="font-display text-sm font-semibold">{column.title}</h2>
+        <ul class="mt-3 space-y-2 text-sm">
+          {column.links.map((link) => <li><a class="link link-hover text-base-content/70 hover:text-base-content" href={link.url}>{link.label}</a></li>)}
+        </ul>
+      </div>
+    ))}
+  </div>
+</footer>
