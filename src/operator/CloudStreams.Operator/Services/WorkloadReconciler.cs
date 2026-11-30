@@ -218,7 +218,9 @@ public class WorkloadReconciler(ILogger<WorkloadReconciler> logger, OperatorLead
         var regarding = new V1ObjectReference() { ApiVersion = $"{CloudStreamsDefaults.ResourceGroup}/{Version}", Kind = kind.Kind, Name = name, NamespaceProperty = @namespace, Uid = string.IsNullOrEmpty(resource.Uid) ? null : resource.Uid };
         foreach (var (type, reason, action, note) in WorkloadStatusHelper.GetEvents(resource.Conditions, conditions, failure)) events.Record(new(regarding, kind.Plural, type, reason, action, note));
         var available = deployment?.Status?.AvailableReplicas ?? (failure == null ? 0 : resource.AvailableReplicas);
-        if (WorkloadStatusHelper.HasChanged(resource, conditions, available))
+        // a gateway is Addressable once its service is applied, so that subscriptions can send replies and dead letters to it by reference
+        var address = resource.Kind == WorkloadKind.Gateway && deployment != null ? factory.GetAddress(resource).OriginalString : null;
+        if (WorkloadStatusHelper.HasChanged(resource, conditions, available, address))
         {
             var status = new JsonObject()
             {
@@ -228,6 +230,7 @@ public class WorkloadReconciler(ILogger<WorkloadReconciler> logger, OperatorLead
                     ["availableReplicas"] = available
                 }
             };
+            if (address != null) status["status"]!["address"] = new JsonObject() { ["url"] = address };
             await kubernetes.CustomObjects.PatchNamespacedCustomObjectStatusAsync(new V1Patch(status, V1Patch.PatchType.MergePatch), CloudStreamsDefaults.ResourceGroup, Version, @namespace, kind.Plural, name, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
         if (failure != null) throw new InvalidOperationException(failure);

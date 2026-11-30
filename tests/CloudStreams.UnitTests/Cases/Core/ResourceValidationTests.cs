@@ -73,7 +73,35 @@ public class ResourceValidationTests
         { "spec.subscriber.endpoint.signing.secret", s => s.Subscriber.Endpoint = new(new Uri("https://subscriber.example.com/events")) { Signing = new() { Secret = "whsec_c2hvcnQ=" } } },
         { "spec.subscriber.endpoint.signing.use", s => s.Subscriber.Endpoint = new(new Uri("https://subscriber.example.com/events")) { Signing = new() { Use = new("../other") } } },
         { "spec.deadLetter.endpoint.signing.previous", s => s.DeadLetter = new() { Endpoint = new(new Uri("https://dead-letters.example.com")) { Signing = new() { Use = new("dead-letters"), Previous = "not base64!" } } } },
+        { "spec.subscriber", s => s.Subscriber.Ref = new("serving.knative.dev/v1", "Service", "billing") },
+        { "spec.subscriber", s => s.Subscriber.Endpoint = null },
+        { "spec.subscriber.ref.apiVersion", s => { s.Subscriber.Endpoint = null; s.Subscriber.Ref = new("serving.knative.dev", "Service", "billing"); } },
+        { "spec.subscriber.ref.kind", s => { s.Subscriber.Endpoint = null; s.Subscriber.Ref = new("serving.knative.dev/v1", "service-kind", "billing"); } },
+        { "spec.subscriber.ref.name", s => { s.Subscriber.Endpoint = null; s.Subscriber.Ref = new("serving.knative.dev/v1", "Service", "Billing"); } },
+        { "spec.subscriber.reply", s => s.Subscriber.Reply = new() },
+        { "spec.subscriber.reply", s => s.Subscriber.Reply = new() { Sink = "replies", Ref = new("cloud-streams.io/v1", "Gateway", "orders") } },
+        { "spec.subscriber.reply.endpoint", s => s.Subscriber.Reply = new() { Endpoint = new Uri("ftp://replies.example.com") } },
+        { "spec.subscriber.reply.ref.name", s => s.Subscriber.Reply = new() { Ref = new("cloud-streams.io/v1", "Gateway", "") } },
+        { "spec.subscriber.reply", s => { s.Subscriber.Endpoint = new Uri("kafka://kafka:9092/orders"); s.Subscriber.Reply = new() { Ref = new("cloud-streams.io/v1", "Gateway", "orders") }; } },
+        { "spec.deadLetter", s => s.DeadLetter = new() { Sink = "dead-letters", Ref = new("eventing.knative.dev/v1", "Broker", "dead-letters") } },
+        { "spec.deadLetter.ref.apiVersion", s => s.DeadLetter = new() { Ref = new("", "Broker", "dead-letters") } },
     };
+
+    [Fact]
+    public void A_Subscription_That_Delivers_To_An_Addressable_Object_And_Sends_Replies_Should_Be_Valid()
+    {
+        // act
+        var result = new SubscriptionValidator().Validate(Subscription(s =>
+        {
+            s.Subscriber.Endpoint = null;
+            s.Subscriber.Ref = new("serving.knative.dev/v1", "Service", "billing");
+            s.Subscriber.Reply = new() { Ref = new("cloud-streams.io/v1", "Gateway", "orders") };
+            s.DeadLetter = new() { Ref = new("v1", "Service", "dead-letters") };
+        }));
+
+        // assert
+        Assert.True(result.IsValid, string.Join(", ", result.Errors));
+    }
 
     [Fact]
     public void A_Subscription_Whose_Endpoint_Signs_Its_Deliveries_Should_Be_Valid()

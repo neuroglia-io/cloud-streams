@@ -256,6 +256,8 @@ and brokers, and the chart only deploys the API, a gateway with the settings of 
   value: kubernetes
 - name: CloudStreams__Resources__Kubernetes__DefaultNamespace
   value: {{ include "cloud-streams.defaultNamespace" . | quote }}
+- name: CloudStreams__Resources__Kubernetes__ClusterDomain
+  value: {{ .Values.resources.kubernetes.clusterDomain | default "cluster.local" | quote }}
 {{- range $index, $namespace := .Values.api.namespaces }}
 - name: CloudStreams__Resources__Kubernetes__Namespaces__{{ $index }}
   value: {{ $namespace | quote }}

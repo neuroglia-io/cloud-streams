@@ -68,7 +68,7 @@
       "CertificateSecret" (printf "%s-tls" (include "cloud-streams.apiObjectName" .))
       "ApiServiceName" "v1.subresources.cloud-streams.io")
     "LeaderElection" (dict "LeaseName" $operator))
-  "CloudStreams" (dict "Resources" (dict "Store" "kubernetes" "Kubernetes" (dict "DefaultNamespace" (include "cloud-streams.defaultNamespace" .)))) }}
+  "CloudStreams" (dict "Resources" (dict "Store" "kubernetes" "Kubernetes" (dict "DefaultNamespace" (include "cloud-streams.defaultNamespace" .) "ClusterDomain" (.Values.resources.kubernetes.clusterDomain | default "cluster.local")))) }}
 {{- /* the gateways and brokers of the 'gateways' and 'brokers' lists, which the operator creates when they're missing, but never updates nor deletes */}}
 {{- $declared := list }}
 {{- range $component := list "gateway" "broker" }}

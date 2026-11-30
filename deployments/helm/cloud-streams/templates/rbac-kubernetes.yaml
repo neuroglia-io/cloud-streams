@@ -114,13 +114,33 @@ rules:
     verbs: [ get, list ]
   {{- end }}
 ---
-# The rights of the brokers the operator deploys, in their own namespace only, which the operator binds them to
+# The rights of the brokers the operator deploys, in their own namespace only, which the operator binds them to: their own, and reading the addressable objects
+# subscribers, replies and dead letters may refer to, i.e. those of the ClusterRoles Knative labels 'duck.knative.dev/addressable', e.g. Knative Services, Brokers
+# and Channels, whose address brokers read from their status
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: {{ $fullname }}-broker
   labels:
     {{- include "cloud-streams.labels" . | nindent 4 }}
+aggregationRule:
+  clusterRoleSelectors:
+    - matchLabels:
+        cloud-streams.io/aggregate-to: {{ printf "%s-broker" $fullname | trunc 63 | trimSuffix "-" }}
+    - matchLabels:
+        cloud-streams.io/aggregate-to: {{ printf "%s-addressable-resolver" $fullname | trunc 63 | trimSuffix "-" }}
+    - matchLabels:
+        duck.knative.dev/addressable: "true"
+# the rules are set by the aggregation controller
+rules: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $fullname }}-broker-rules
+  labels:
+    {{- include "cloud-streams.labels" . | nindent 4 }}
+    cloud-streams.io/aggregate-to: {{ printf "%s-broker" $fullname | trunc 63 | trimSuffix "-" }}
 rules:
   # the broker reads its subscriptions and writes their status, e.g. their offsets
   - apiGroups: [ cloud-streams.io ]
@@ -189,6 +209,38 @@ roleRef:
   kind: ClusterRole
   name: {{ $fullname }}-workload
 ---
+# Reading the addressable objects subscribers, replies and dead letters may refer to, which the API does when it redelivers cloud events
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $fullname }}-addressable-resolver
+  labels:
+    {{- include "cloud-streams.labels" . | nindent 4 }}
+aggregationRule:
+  clusterRoleSelectors:
+    - matchLabels:
+        cloud-streams.io/aggregate-to: {{ printf "%s-addressable-resolver" $fullname | trunc 63 | trimSuffix "-" }}
+    - matchLabels:
+        duck.knative.dev/addressable: "true"
+# the rules are set by the aggregation controller
+rules: []
+---
+# The addressable objects of Kubernetes itself and of Cloud Streams: services, addressed by their host name, and gateways
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $fullname }}-addressable-core
+  labels:
+    {{- include "cloud-streams.labels" . | nindent 4 }}
+    cloud-streams.io/aggregate-to: {{ printf "%s-addressable-resolver" $fullname | trunc 63 | trimSuffix "-" }}
+rules:
+  - apiGroups: [ "" ]
+    resources: [ services ]
+    verbs: [ get ]
+  - apiGroups: [ cloud-streams.io ]
+    resources: [ gateways ]
+    verbs: [ get ]
+---
 # The rights of the API, which serves the management API and the dashboard: every namespace, or those of 'api.namespaces'
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -235,6 +287,23 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "cloud-streams.serviceAccountName" $ }}
     namespace: {{ $.Release.Namespace }}
+---
+# the API resolves the addressable objects of the namespaces it serves when it redelivers cloud events
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-api-addressables
+  namespace: {{ include "cloud-streams.kubernetesNamespace" (dict "root" $ "namespace" $namespace) }}
+  labels:
+    {{- include "cloud-streams.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $fullname }}-addressable-resolver
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "cloud-streams.serviceAccountName" $ }}
+    namespace: {{ $.Release.Namespace }}
 {{- end }}
 ---
 # the API reads the definitions, the schemas and the namespaces across the cluster
@@ -264,6 +333,22 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: {{ $fullname }}-api
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "cloud-streams.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# the API resolves the addressable objects of every namespace when it redelivers cloud events
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $fullname }}-api-addressables
+  labels:
+    {{- include "cloud-streams.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $fullname }}-addressable-resolver
 subjects:
   - kind: ServiceAccount
     name: {{ include "cloud-streams.serviceAccountName" . }}

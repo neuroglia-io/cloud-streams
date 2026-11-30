@@ -88,6 +88,12 @@ public class KubernetesResourceStoreOptions
     public virtual string DefaultNamespace { get; set; } = "default";
 
     /// <summary>
+    /// Gets/sets the domain of the cluster, which the host names of Kubernetes services end with, e.g. <c>orders.tenant-a.svc.cluster.local</c>. Defaults to
+    /// <c>cluster.local</c>
+    /// </summary>
+    public virtual string ClusterDomain { get; set; } = "cluster.local";
+
+    /// <summary>
     /// Gets/sets the label that makes a Kubernetes namespace a namespace of Cloud Streams. Defaults to <c>cloud-streams.io/enabled</c>, with the value <c>true</c>
     /// </summary>
     public virtual string NamespaceLabel { get; set; } = "cloud-streams.io/enabled";

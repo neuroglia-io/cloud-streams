@@ -238,4 +238,13 @@ public class WorkloadFactoryTests
         Assert.NotEqual(name, WorkloadFactory.GetObjectName(WorkloadKind.Broker, new string('a', 63)));
     }
 
+    [Fact]
+    public void A_Gateway_Should_Be_Addressed_At_The_Ingestion_Endpoint_Of_Its_Service_In_The_Cluster_Domain()
+    {
+        var factory = new WorkloadFactory(new OperatorOptions() { Instance = "cs" }, new KubernetesResourceStoreOptions() { DefaultNamespace = "cloud-streams", ClusterDomain = "corp.internal" });
+        Assert.Equal(new Uri("http://orders-gateway.tenant-a.svc.corp.internal/api/events/pub"), factory.GetAddress(Gateway()));
+        Assert.Equal("corp.internal", factory.Create(Gateway(), Connections).Deployment.Spec.Template.Spec.Containers.Single().Env.Single(e => e.Name == "CloudStreams__Resources__Kubernetes__ClusterDomain").Value);
+        Assert.Throws<ArgumentException>(() => factory.GetAddress(Gateway() with { Kind = WorkloadKind.Broker }));
+    }
+
 }

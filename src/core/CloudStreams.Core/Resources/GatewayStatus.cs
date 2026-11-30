@@ -44,4 +44,11 @@ public record GatewayStatus
     [DataMember(Order = 4, Name = "availableReplicas"), JsonPropertyOrder(4), JsonPropertyName("availableReplicas"), YamlMember(Order = 4, Alias = "availableReplicas")]
     public virtual int? AvailableReplicas { get; set; }
 
+    /// <summary>
+    /// Gets/sets where the gateway receives cloud events, which the operator reports in Kubernetes mode: the ingestion endpoint of its service, in the shape of
+    /// Knative's Addressable duck type, so that subscriptions can send replies and dead letters to gateways by reference
+    /// </summary>
+    [DataMember(Order = 5, Name = "address"), JsonPropertyOrder(5), JsonPropertyName("address"), YamlMember(Order = 5, Alias = "address")]
+    public virtual Addressable? Address { get; set; }
+
 }

@@ -118,12 +118,14 @@ public static class WorkloadStatusHelper
     /// <param name="resource">The resource whose reported conditions to compare</param>
     /// <param name="conditions">The conditions to compare</param>
     /// <param name="availableReplicas">The number of available replicas to compare</param>
+    /// <param name="address">The address to compare, if the resource is addressable</param>
     /// <returns>A boolean indicating whether the status must be updated</returns>
-    public static bool HasChanged(ManagedResource resource, IReadOnlyList<ResourceCondition> conditions, int? availableReplicas)
+    public static bool HasChanged(ManagedResource resource, IReadOnlyList<ResourceCondition> conditions, int? availableReplicas, string? address = null)
     {
         ArgumentNullException.ThrowIfNull(resource);
         ArgumentNullException.ThrowIfNull(conditions);
         if (resource.AvailableReplicas != availableReplicas || resource.Conditions.Count != conditions.Count) return true;
+        if (address != null && resource.Address != address) return true;
         return conditions.Any(c => resource.Conditions.FirstOrDefault(r => r.Type == c.Type) is not ResourceCondition r
             || r.Status != c.Status || r.Reason != c.Reason || r.Message != c.Message || r.ObservedGeneration != c.ObservedGeneration);
     }

@@ -11,13 +11,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using Neuroglia.Eventing.CloudEvents;
 using Neuroglia.Serialization;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace CloudStreams.Gateway.Application.Services;
+namespace CloudStreams.Core.Transports.Services;
 
 /// <summary>
 /// Enumerates the content modes of the CloudEvents HTTP protocol binding
@@ -166,6 +167,30 @@ public static class CloudEventHttpBinding
             else e[CloudEventAttributes.DataBase64] = Convert.ToBase64String(body.Span);
         }
         return ReadEvent(e, serializer, "The request's headers");
+    }
+
+    /// <summary>
+    /// Reads the cloud events a message carries, in any content mode: a response, e.g., which a subscriber replies with
+    /// </summary>
+    /// <param name="contentType">The message's content type, if any</param>
+    /// <param name="headers">The message's headers</param>
+    /// <param name="body">The message's body</param>
+    /// <param name="serializer">The service used to deserialize cloud events</param>
+    /// <returns>The cloud events the message carries, in order. None if it carries no cloud event, e.g. an empty body or plain text</returns>
+    /// <exception cref="FormatException">The message is meant to carry cloud events, but they're invalid</exception>
+    public static IReadOnlyList<CloudEvent> ReadMessage(string? contentType, IEnumerable<KeyValuePair<string, string?>> headers, ReadOnlyMemory<byte> body, IJsonSerializer serializer)
+    {
+        ArgumentNullException.ThrowIfNull(headers);
+        ArgumentNullException.ThrowIfNull(serializer);
+        var materialized = headers as IReadOnlyCollection<KeyValuePair<string, string?>> ?? [.. headers];
+        var hasSpecVersion = materialized.Any(h => string.Equals(h.Key, SpecVersionHeader, StringComparison.OrdinalIgnoreCase));
+        return GetContentMode(contentType, hasSpecVersion) switch
+        {
+            CloudEventContentMode.Structured => [ReadStructured(body, serializer)],
+            CloudEventContentMode.Batch => [.. ReadBatch(body).Select((node, index) => ReadEvent(node, serializer, $"The cloud event at index {index}"))],
+            CloudEventContentMode.Binary => [ReadBinary(contentType, materialized, body, serializer)],
+            _ => []
+        };
     }
 
     static JsonNode? ParseJson(ReadOnlyMemory<byte> body, string description)

@@ -31,7 +31,7 @@ public class ManagedResourceTests
           "apiVersion": "cloud-streams.io/v1", "kind": "Gateway",
           "metadata": { "name": "orders", "namespace": "tenant-a", "uid": "u1", "generation": 7 },
           "spec": { "workload": { "replicas": 3, "endpoints": { "public": { "ingress": { "hosts": [ "orders.example.com" ] } }, "management": { "enabled": true, "port": 9090, "httpRoute": { "parentRefs": [ { "name": "internal", "namespace": "infra" } ] } } }, "tolerations": [ { "key": "k" } ] } },
-          "status": { "availableReplicas": 2, "conditions": [ { "type": "Ready", "status": "True", "reason": "Available", "observedGeneration": 7, "lastTransitionTime": "2026-11-27T10:00:00Z" } ] }
+          "status": { "availableReplicas": 2, "address": { "url": "http://orders-gateway.tenant-a.svc.cluster.local/api/events/pub" }, "conditions": [ { "type": "Ready", "status": "True", "reason": "Available", "observedGeneration": 7, "lastTransitionTime": "2026-11-27T10:00:00Z" } ] }
         }
         """)!.AsObject();
         var resource = ManagedResource.FromCustomObject(WorkloadKind.Gateway, node, JsonSerializer.Default);
@@ -45,6 +45,7 @@ public class ManagedResourceTests
         Assert.Equal("k", workload.Tolerations![0]["key"]!.GetValue<string>());
         Assert.Equal(2, resource.AvailableReplicas);
         Assert.Equal("Available", Assert.Single(resource.Conditions).Reason);
+        Assert.Equal("http://orders-gateway.tenant-a.svc.cluster.local/api/events/pub", resource.Address);
     }
 
     [Fact]

@@ -108,7 +108,22 @@ public static class SubscriptionHelper
         var address = JsonNodeHelper.GetString(subscriber, "uri") ?? DescribeEndpoint(JsonNodeHelper.Get(subscriber, "endpoint"));
         if (address != null) return address;
         var sink = JsonNodeHelper.GetString(subscriber, "sink");
-        return sink == null ? null : $"sink/{sink}";
+        return sink == null ? DescribeReference(JsonNodeHelper.Get(subscriber, "ref")) : $"sink/{sink}";
+    }
+
+    /// <summary>
+    /// Describes a reference to an addressable Kubernetes object as kubectl names objects, e.g. <c>service.serving.knative.dev/billing</c>
+    /// </summary>
+    /// <param name="reference">The reference to describe</param>
+    /// <returns>The description of the reference, if it is one</returns>
+    public static string? DescribeReference(JsonNode? reference)
+    {
+        var apiVersion = JsonNodeHelper.GetString(reference, "apiVersion");
+        var kind = JsonNodeHelper.GetString(reference, "kind");
+        var name = JsonNodeHelper.GetString(reference, "name");
+        if (apiVersion == null || kind == null || name == null) return null;
+        var slash = apiVersion.IndexOf('/');
+        return slash < 0 ? $"{kind.ToLowerInvariant()}/{name}" : $"{kind.ToLowerInvariant()}.{apiVersion[..slash]}/{name}";
     }
 
     /// <summary>

@@ -528,6 +528,13 @@ spec:
               availableReplicas:
                 type: integer
                 description: The number of available replicas of the workload, which the operator reports in Kubernetes mode
+              address:
+                type: object
+                description: Where the gateway receives cloud events, which the operator reports in Kubernetes mode, in the shape of Knative's Addressable duck type, so that subscriptions can send replies and dead letters to the gateway by reference
+                properties:
+                  url:
+                    type: string
+                    format: uri
         required: [spec]
     subresources:
       status: {}

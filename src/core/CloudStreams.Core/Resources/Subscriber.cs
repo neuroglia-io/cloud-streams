@@ -21,18 +21,35 @@ public record Subscriber
 {
 
     /// <summary>
-    /// Gets/sets the endpoint to deliver cloud events to, if they are not delivered to a <see cref="Sink"/>: an address, or an object with an address and how to
-    /// authenticate to it. Exactly one of the two must be set (see #218)
+    /// Gets/sets the endpoint to deliver cloud events to, if they are not delivered to a <see cref="Sink"/> or a <see cref="Ref"/>: an address, or an object with an
+    /// address and how to authenticate to it. Exactly one of the three must be set (see #218)
     /// </summary>
     [DataMember(Order = 1, Name = "endpoint"), JsonPropertyName("endpoint"), YamlMember(Alias = "endpoint")]
     public virtual Endpoint? Endpoint { get; set; }
 
     /// <summary>
-    /// Gets/sets the name of the <see cref="Resources.Sink"/> to deliver cloud events to, if they are not delivered to an <see cref="Endpoint"/>. Exactly one of
-    /// the two must be set (see #218)
+    /// Gets/sets the name of the <see cref="Resources.Sink"/> to deliver cloud events to, if they are not delivered to an <see cref="Endpoint"/> or a
+    /// <see cref="Ref"/>. Exactly one of the three must be set (see #218)
     /// </summary>
     [DataMember(Order = 8, Name = "sink"), JsonPropertyName("sink"), YamlMember(Alias = "sink")]
     public virtual string? Sink { get; set; }
+
+    /// <summary>
+    /// Gets/sets the addressable Kubernetes object to deliver cloud events to, e.g. a Knative Service, if they are not delivered to an <see cref="Endpoint"/> or a
+    /// <see cref="Sink"/>. Exactly one of the three must be set. Its address is resolved from its status, in Kubernetes mode only
+    /// </summary>
+    [DataMember(Order = 9, Name = "ref"), JsonPropertyName("ref"), YamlMember(Alias = "ref")]
+    public virtual AddressableReference? Ref { get; set; }
+
+    /// <summary>
+    /// Gets/sets where to send the cloud events the subscriber responds with, if any, as Knative subscribers reply. If not set, responses are ignored
+    /// </summary>
+    /// <remarks>
+    /// A reply that can't be sent fails the delivery, which is retried as any other. Replies are only read from HTTP responses: a structured or binary cloud event,
+    /// or a batch of them
+    /// </remarks>
+    [DataMember(Order = 10, Name = "reply"), JsonPropertyName("reply"), YamlMember(Alias = "reply")]
+    public virtual Destination? Reply { get; set; }
 
     /// <summary>
     /// Gets/sets the maximum amount of events, if any, that can be dispatched per second to the subscriber

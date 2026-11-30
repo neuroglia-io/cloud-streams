@@ -16,6 +16,7 @@ using CloudStreams.Core.Api;
 using CloudStreams.Gateway.Application.Commands.CloudEvents;
 using CloudStreams.Gateway.Api.Services;
 using CloudStreams.Gateway.Application.Services;
+using CloudStreams.Core.Transports.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
