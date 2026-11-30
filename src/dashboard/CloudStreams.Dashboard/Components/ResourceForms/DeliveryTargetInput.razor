@@ -1,42 +1,67 @@
 @namespace CloudStreams.Dashboard.Components.ResourceForms
 @using CloudStreams.Core.Resources
 
-@* Where cloud events are delivered: an endpoint of the resource's own, or a sink, which holds an endpoint and its credentials out of the resource (see #218) *@
+@* Where cloud events are delivered: an endpoint of the resource's own, a sink, which holds an endpoint and its credentials out of the resource (see #218), or an
+   addressable Kubernetes object, e.g. a Knative Service, whose address is read from its status *@
 
 <div id="@Id" role="group" aria-describedby="@FormField.DescribedBy(Id)">
     <div class="btn-group btn-group-sm mb-2" role="radiogroup" aria-label="@($"How to choose the {Label.ToLowerInvariant()}")">
-        <input id="@(Id)-endpoint-option" type="radio" class="btn-check" name="@(Id)-mode" checked="@(!useSink)" @onchange="() => SetModeAsync(false)" />
+        <input id="@(Id)-endpoint-option" type="radio" class="btn-check" name="@(Id)-mode" checked="@(mode == TargetMode.Endpoint)" @onchange="() => SetModeAsync(TargetMode.Endpoint)" />
         <label class="btn btn-outline-secondary" for="@(Id)-endpoint-option">An endpoint</label>
-        <input id="@(Id)-sink-option" type="radio" class="btn-check" name="@(Id)-mode" checked="@useSink" @onchange="() => SetModeAsync(true)" />
+        <input id="@(Id)-sink-option" type="radio" class="btn-check" name="@(Id)-mode" checked="@(mode == TargetMode.Sink)" @onchange="() => SetModeAsync(TargetMode.Sink)" />
         <label class="btn btn-outline-secondary" for="@(Id)-sink-option">A sink</label>
+        <input id="@(Id)-ref-option" type="radio" class="btn-check" name="@(Id)-mode" checked="@(mode == TargetMode.Ref)" @onchange="() => SetModeAsync(TargetMode.Ref)" />
+        <label class="btn btn-outline-secondary" for="@(Id)-ref-option">A Kubernetes object</label>
     </div>
-    @if (useSink)
+    @switch (mode)
     {
-        <select id="@(Id)-sink" class="form-select form-select-sm @(Error != null ? "is-invalid" : "")" value="@(Sink ?? "")" @onchange="e => SetSinkAsync(e.Value?.ToString())" aria-label="@($"{Label} sink")" aria-describedby="@(Id)-error">
-            <option value="">pick a sink</option>
-            @foreach (var sink in Sinks)
-            {
-                <option value="@sink.GetName()">@sink.GetName() · @sink.Spec.Endpoint</option>
-            }
-            @if (Sink != null && Sinks.All(s => s.GetName() != Sink))
-            {
-                <option value="@Sink">@Sink (does not exist)</option>
-            }
-        </select>
-        <div id="@(Id)-error" class="invalid-feedback small @(Error != null ? "d-block" : "")">@Error</div>
-        <div class="small text-secondary mt-1">A sink holds an endpoint and its credentials, which administrators manage on the Sinks page.</div>
-    }
-    else
-    {
-        <EndpointInput Id="@(Id + "-endpoint")" Label="@Label" Value="Endpoint" ValueChanged="SetEndpointAsync" UriError="@Error" Placeholder="@Placeholder" />
+        case TargetMode.Sink:
+            <select id="@(Id)-sink" class="form-select form-select-sm @(Error != null ? "is-invalid" : "")" value="@(Sink ?? "")" @onchange="e => SetSinkAsync(e.Value?.ToString())" aria-label="@($"{Label} sink")" aria-describedby="@(Id)-error">
+                <option value="">pick a sink</option>
+                @foreach (var sink in Sinks)
+                {
+                    <option value="@sink.GetName()">@sink.GetName() · @sink.Spec.Endpoint</option>
+                }
+                @if (Sink != null && Sinks.All(s => s.GetName() != Sink))
+                {
+                    <option value="@Sink">@Sink (does not exist)</option>
+                }
+            </select>
+            <div id="@(Id)-error" class="invalid-feedback small @(Error != null ? "d-block" : "")">@Error</div>
+            <div class="small text-secondary mt-1">A sink holds an endpoint and its credentials, which administrators manage on the Sinks page.</div>
+            break;
+        case TargetMode.Ref:
+            <div class="row g-2">
+                <div class="col-sm-5">
+                    <input id="@(Id)-ref-api-version" type="text" class="form-control form-control-sm @(Error != null ? "is-invalid" : "")" value="@Ref?.ApiVersion" @onchange="e => SetRefAsync(apiVersion: e.Value?.ToString())" placeholder="serving.knative.dev/v1" aria-label="@($"{Label} API version")" aria-describedby="@(Id)-error" autocomplete="off" />
+                </div>
+                <div class="col-sm-3">
+                    <input id="@(Id)-ref-kind" type="text" class="form-control form-control-sm @(Error != null ? "is-invalid" : "")" value="@Ref?.Kind" @onchange="e => SetRefAsync(kind: e.Value?.ToString())" placeholder="Service" aria-label="@($"{Label} kind")" aria-describedby="@(Id)-error" autocomplete="off" />
+                </div>
+                <div class="col-sm-4">
+                    <input id="@(Id)-ref-name" type="text" class="form-control form-control-sm @(Error != null ? "is-invalid" : "")" value="@Ref?.Name" @onchange="e => SetRefAsync(name: e.Value?.ToString())" placeholder="billing" aria-label="@($"{Label} name")" aria-describedby="@(Id)-error" autocomplete="off" />
+                </div>
+            </div>
+            <div id="@(Id)-error" class="invalid-feedback small @(Error != null ? "d-block" : "")">@Error</div>
+            <div class="small text-secondary mt-1">
+                An object of the namespace that reports where it receives cloud events, e.g. a Knative Service, Broker or Channel, a gateway (<code>cloud-streams.io/v1</code>,
+                <code>Gateway</code>), or a Kubernetes service (<code>v1</code>, <code>Service</code>). Kubernetes mode only.
+            </div>
+            break;
+        default:
+            <EndpointInput Id="@(Id + "-endpoint")" Label="@Label" Value="Endpoint" ValueChanged="SetEndpointAsync" UriError="@Error" Placeholder="@Placeholder" />
+            break;
     }
 </div>
 
 @code {
 
-    bool useSink;
+    enum TargetMode { Endpoint, Sink, Ref }
+
+    TargetMode mode;
     Endpoint? keptEndpoint;
     string? keptSink;
+    AddressableReference? keptRef;
 
     /// <summary>
     /// Gets/sets the id of the group of inputs
@@ -69,6 +94,16 @@
     [Parameter] public EventCallback<string?> SinkChanged { get; set; }
 
     /// <summary>
+    /// Gets/sets the addressable Kubernetes object, if the target is one
+    /// </summary>
+    [Parameter] public AddressableReference? Ref { get; set; }
+
+    /// <summary>
+    /// Gets/sets the callback invoked when the addressable Kubernetes object changes
+    /// </summary>
+    [Parameter] public EventCallback<AddressableReference?> RefChanged { get; set; }
+
+    /// <summary>
     /// Gets/sets the sinks to pick from
     /// </summary>
     [Parameter] public IReadOnlyList<Sink> Sinks { get; set; } = [];
@@ -87,31 +122,53 @@
     protected override void OnParametersSet()
     {
         base.OnParametersSet();
-        if (this.Sink != null) this.useSink = true;
-        else if (this.Endpoint != null) this.useSink = false;
+        if (this.Sink != null) this.mode = TargetMode.Sink;
+        else if (this.Ref != null) this.mode = TargetMode.Ref;
+        else if (this.Endpoint != null) this.mode = TargetMode.Endpoint;
     }
 
-    async Task SetModeAsync(bool sink)
+    async Task SetModeAsync(TargetMode mode)
     {
-        if (sink == this.useSink) return;
-        this.useSink = sink;
-        // switching back and forth keeps what was entered in either mode
-        if (sink)
+        if (mode == this.mode) return;
+        // switching back and forth keeps what was entered in every mode
+        switch (this.mode)
         {
-            this.keptEndpoint = this.Endpoint;
-            await this.EndpointChanged.InvokeAsync(null);
-            await this.SinkChanged.InvokeAsync(this.keptSink);
+            case TargetMode.Endpoint:
+                this.keptEndpoint = this.Endpoint;
+                await this.EndpointChanged.InvokeAsync(null);
+                break;
+            case TargetMode.Sink:
+                this.keptSink = this.Sink;
+                await this.SinkChanged.InvokeAsync(null);
+                break;
+            case TargetMode.Ref:
+                this.keptRef = this.Ref;
+                await this.RefChanged.InvokeAsync(null);
+                break;
         }
-        else
+        this.mode = mode;
+        switch (mode)
         {
-            this.keptSink = this.Sink;
-            await this.SinkChanged.InvokeAsync(null);
-            await this.EndpointChanged.InvokeAsync(this.keptEndpoint);
+            case TargetMode.Endpoint:
+                await this.EndpointChanged.InvokeAsync(this.keptEndpoint);
+                break;
+            case TargetMode.Sink:
+                await this.SinkChanged.InvokeAsync(this.keptSink);
+                break;
+            case TargetMode.Ref:
+                await this.RefChanged.InvokeAsync(this.keptRef ?? new());
+                break;
         }
     }
 
     Task SetSinkAsync(string? sink) => this.SinkChanged.InvokeAsync(string.IsNullOrEmpty(sink) ? null : sink);
 
     Task SetEndpointAsync(Endpoint? endpoint) => this.EndpointChanged.InvokeAsync(endpoint);
+
+    Task SetRefAsync(string? apiVersion = null, string? kind = null, string? name = null)
+    {
+        var current = this.Ref ?? new();
+        return this.RefChanged.InvokeAsync(new AddressableReference(apiVersion?.Trim() ?? current.ApiVersion, kind?.Trim() ?? current.Kind, name?.Trim() ?? current.Name));
+    }
 
 }

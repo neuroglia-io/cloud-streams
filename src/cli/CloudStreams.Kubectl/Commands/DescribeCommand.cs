@@ -80,6 +80,7 @@ public sealed class DescribeCommand
         WriteField(writer, "Namespace", SubscriptionHelper.GetNamespace(subscription));
         WriteField(writer, "Created", created.HasValue ? $"{created.Value.ToUniversalTime():yyyy-MM-ddTHH:mm:ssZ} ({AgeHelper.Format(created, now)} ago)" : null);
         WriteField(writer, "Subscriber", SubscriptionHelper.GetSubscriber(subscription));
+        if (JsonNodeHelper.Get(subscription, "spec", "subscriber", "reply") is JsonObject reply) WriteField(writer, "Replies", JsonNodeHelper.GetString(reply, "sink") is string replySink ? $"sink/{replySink}" : SubscriptionHelper.DescribeReference(JsonNodeHelper.Get(reply, "ref")) ?? SubscriptionHelper.DescribeEndpoint(JsonNodeHelper.Get(reply, "endpoint")));
         WriteField(writer, "Partition", SubscriptionHelper.GetPartition(subscription));
         WriteField(writer, "Filter", SubscriptionHelper.GetFilter(subscription));
         WriteField(writer, "Mutation", JsonNodeHelper.GetString(subscription, "spec", "mutation", "type"));
@@ -124,6 +125,7 @@ public sealed class DescribeCommand
         var deadLetter = JsonNodeHelper.Get(subscription, "spec", "deadLetter");
         if (deadLetter is not JsonObject) return null;
         if (JsonNodeHelper.GetString(deadLetter, "sink") is string sink) return $"sink/{sink}";
+        if (SubscriptionHelper.DescribeReference(JsonNodeHelper.Get(deadLetter, "ref")) is string reference) return reference;
         return SubscriptionHelper.DescribeEndpoint(JsonNodeHelper.Get(deadLetter, "endpoint")) ?? "dead-letter stream of the subscription";
     }
 

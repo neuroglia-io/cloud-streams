@@ -186,7 +186,42 @@ spec:
                     required: [key]
                   sink:
                     type: string
-                    description: The name of the sink to deliver cloud events to. Exactly one of endpoint and sink must be set
+                    description: The name of the sink to deliver cloud events to. Exactly one of endpoint, sink and ref must be set
+                  ref:
+                    type: object
+                    description: The addressable Kubernetes object of the namespace to deliver cloud events to, e.g. a Knative Service, whose address is read from its status.address.url. Kubernetes mode only. Exactly one of endpoint, sink and ref must be set
+                    properties:
+                      apiVersion:
+                        type: string
+                        description: The API version of the object, e.g. serving.knative.dev/v1, or v1 for a Kubernetes service
+                      kind:
+                        type: string
+                        description: The kind of the object, e.g. Service
+                      name:
+                        type: string
+                        description: The name of the object
+                    required: [apiVersion, kind, name]
+                  reply:
+                    type: object
+                    description: Where to send the cloud events the subscriber responds with, as Knative subscribers reply, e.g. a gateway of the namespace. Exactly one of endpoint, sink and ref must be set. If not set, responses are ignored
+                    properties:
+                      endpoint:
+                        description: The endpoint to send replies to. Either an address, or an object with an address and how to authenticate to it
+                        x-kubernetes-preserve-unknown-fields: true
+                      sink:
+                        type: string
+                        description: The name of the sink to send replies to
+                      ref:
+                        type: object
+                        description: The addressable Kubernetes object of the namespace to send replies to, e.g. a gateway. Kubernetes mode only
+                        properties:
+                          apiVersion:
+                            type: string
+                          kind:
+                            type: string
+                          name:
+                            type: string
+                        required: [apiVersion, kind, name]
               deadLetter:
                 type: object
                 description: Sets aside the cloud events the subscription fails to deliver, rather than faulting the subscription or dropping them
@@ -196,7 +231,18 @@ spec:
                     x-kubernetes-preserve-unknown-fields: true
                   sink:
                     type: string
-                    description: The name of the sink to send dead-lettered cloud events to. It cannot be combined with endpoint
+                    description: The name of the sink to send dead-lettered cloud events to. It cannot be combined with endpoint or ref
+                  ref:
+                    type: object
+                    description: The addressable Kubernetes object of the namespace to send dead-lettered cloud events to, as Knative's dead-letter sinks. Kubernetes mode only. It cannot be combined with endpoint or sink
+                    properties:
+                      apiVersion:
+                        type: string
+                      kind:
+                        type: string
+                      name:
+                        type: string
+                    required: [apiVersion, kind, name]
               suspended:
                 type: boolean
                 description: Whether or not the subscription is suspended. While it is, nothing is delivered, and its offset is kept, so that delivery resumes where it stopped

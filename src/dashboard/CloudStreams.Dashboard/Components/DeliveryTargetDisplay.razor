@@ -1,11 +1,15 @@
 @namespace CloudStreams.Dashboard.Components
 @using CloudStreams.Core.Resources
 
-@* Where a subscription delivers: a sink, by name, or an endpoint, linked if it is an HTTP one, with how it authenticates (see #218) *@
+@* Where a subscription delivers: a sink, by name, an addressable Kubernetes object, or an endpoint, linked if it is an HTTP one, with how it authenticates (see #218) *@
 
 @if (Sink != null)
 {
     <span><i class="bi bi-box-arrow-right" aria-hidden="true"></i> sink <a href="sinks/@Sink" title="@($"The sink '{Sink}'")">@Sink</a></span>
+}
+else if (Ref != null)
+{
+    <span title="@($"The {Ref.Kind} '{Ref.Name}' ({Ref.ApiVersion}) of the namespace, delivered to at the address its status reports")"><i class="bi bi-diagram-3" aria-hidden="true"></i> @Ref.Kind <code>@Ref.Name</code></span>
 }
 else if (Endpoint?.Uri is { IsAbsoluteUri: true } uri && uri.Scheme is "http" or "https")
 {
@@ -41,11 +45,19 @@ else
     [Parameter] public string? Sink { get; set; }
 
     /// <summary>
+    /// Gets/sets the addressable Kubernetes object, if any
+    /// </summary>
+    [Parameter] public AddressableReference? Ref { get; set; }
+
+    /// <summary>
     /// Describes the specified target as text
     /// </summary>
     /// <param name="endpoint">The endpoint, if any</param>
     /// <param name="sink">The name of the sink, if any</param>
+    /// <param name="reference">The addressable Kubernetes object, if any</param>
     /// <returns>A description of the target</returns>
-    public static string Describe(Endpoint? endpoint, string? sink) => sink != null ? $"the sink '{sink}'" : endpoint?.Uri?.OriginalString ?? "-";
+    public static string Describe(Endpoint? endpoint, string? sink, AddressableReference? reference = null) => sink != null ? $"the sink '{sink}'"
+        : reference != null ? $"the {reference.Kind} '{reference.Name}'"
+        : endpoint?.Uri?.OriginalString ?? "-";
 
 }

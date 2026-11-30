@@ -72,6 +72,11 @@ public record ManagedResource
     public int? AvailableReplicas { get; init; }
 
     /// <summary>
+    /// Gets the address the operator last reported, i.e. the <c>status.address.url</c> of a gateway, if any
+    /// </summary>
+    public string? Address { get; init; }
+
+    /// <summary>
     /// Gets a boolean indicating whether or not the workload of the resource is deployed by something else than the operator, e.g. the Helm chart (see
     /// <see cref="CloudStreamsDefaults.Resources.WorkloadAnnotation"/>)
     /// </summary>
@@ -106,7 +111,8 @@ public record ManagedResource
                 ? serializer.Deserialize<GatewayWorkloadConfiguration>(workload.ToJsonString())
                 : serializer.Deserialize<WorkloadConfiguration>(workload.ToJsonString()),
             Conditions = conditions == null ? [] : serializer.Deserialize<List<ResourceCondition>>(conditions.ToJsonString()) ?? [],
-            AvailableReplicas = status?["availableReplicas"]?.GetValue<int>()
+            AvailableReplicas = status?["availableReplicas"]?.GetValue<int>(),
+            Address = status?["address"]?["url"]?.GetValue<string>()
         };
     }
 

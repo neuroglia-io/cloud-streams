@@ -20,14 +20,30 @@
             <FormField Id="@FieldId("target")" Label="Subscriber" Required="true">
                 <ChildContent>
                     <DeliveryTargetInput Id="@FieldId("target")" Label="Subscriber" Endpoint="Model.Spec.Subscriber.Endpoint" EndpointChanged="e => Model.Spec.Subscriber.Endpoint = e"
-                                         Sink="@Model.Spec.Subscriber.Sink" SinkChanged="s => Model.Spec.Subscriber.Sink = s" Sinks="sinks" Error="@ErrorOf("target")" />
+                                         Sink="@Model.Spec.Subscriber.Sink" SinkChanged="s => Model.Spec.Subscriber.Sink = s" Ref="Model.Spec.Subscriber.Ref" RefChanged="r => Model.Spec.Subscriber.Ref = r"
+                                         Sinks="sinks" Error="@ErrorOf("target")" />
                 </ChildContent>
                 <HelpContent>
                     Where events are delivered. An endpoint is an HTTP or HTTPS address, which receives a POST of each event, a Kafka topic (<code>kafka://kafka:9092/orders</code>), a NATS
                     subject (<code>nats://nats:4222/orders?jetstream=true</code>), an AMQP exchange (<code>amqp://rabbitmq/?exchange=orders</code>) or another Cloud Streams gateway
                     (<code>cloudstreams://gateway.example.com</code>), with how to authenticate to it. A sink holds an endpoint and its credentials, managed by administrators.
+                    A Kubernetes object, e.g. a Knative Service, is delivered to at the address its status reports.
                 </HelpContent>
             </FormField>
+            @if (!TransportAddress.IsTransport(Model.Spec.Subscriber.Endpoint?.Uri))
+            {
+                <div class="form-check mb-2">
+                    <input id="@FieldId("replies")" class="form-check-input" type="checkbox" checked="@(Model.Spec.Subscriber.Reply != null)" @onchange="e => Model.Spec.Subscriber.Reply = e.Value is true ? new() : null" />
+                    <label class="form-check-label small" for="@FieldId("replies")">Send the events the subscriber replies with elsewhere, as Knative subscribers reply, e.g. to a gateway</label>
+                </div>
+                @if (Model.Spec.Subscriber.Reply is { } reply)
+                {
+                    <FormField Id="@FieldId("reply-target")" Label="Send replies to" Required="true" Help="Events in the subscriber's responses are sent there. A reply that can't be sent fails the delivery, which is retried." CssClass="ps-3">
+                        <DeliveryTargetInput Id="@FieldId("reply-target")" Label="Reply destination" Endpoint="reply.Endpoint" EndpointChanged="e => reply.Endpoint = e" Sink="@reply.Sink" SinkChanged="s => reply.Sink = s"
+                                             Ref="reply.Ref" RefChanged="r => reply.Ref = r" Sinks="sinks" Error="@ErrorOf("reply-target")" Placeholder="https://gateway.example.com/api/events/pub" />
+                    </FormField>
+                }
+            }
             <FormField Id="@FieldId("labels")" Label="Labels" Help="Optional. Brokers select the subscriptions they handle by label, and lists can be filtered by them.">
                 <KeyValueInput Id="@FieldId("labels")" @bind-Value="Model.Metadata.Labels" KeyLabel="Label" AddText="Add a label" />
             </FormField>
@@ -218,14 +234,15 @@
                 <div id="@FieldId("dead-letters")" role="radiogroup" aria-describedby="@FormField.DescribedBy(FieldId("dead-letters"))">
                     @Radio("dead-letters", "fault", "Stop, until someone retries or skips it", deadLetterMode == "fault", () => SetDeadLetters("fault"))
                     @Radio("dead-letters", "store", "Set it aside as a dead letter, which can be redelivered later, and carry on", deadLetterMode == "store", () => SetDeadLetters("store"))
-                    @Radio("dead-letters", "send", "Send it to another endpoint or sink, and carry on", deadLetterMode == "send", () => SetDeadLetters("send"))
+                    @Radio("dead-letters", "send", "Send it to another endpoint, sink or Kubernetes object, and carry on", deadLetterMode == "send", () => SetDeadLetters("send"))
                 </div>
             </FormField>
             @if (deadLetterMode == "send")
             {
-                <FormField Id="@FieldId("dead-letter-target")" Label="Send it to" Required="true" Help="An endpoint, or a sink, like the subscriber." CssClass="ps-3">
+                <FormField Id="@FieldId("dead-letter-target")" Label="Send it to" Required="true" Help="An endpoint, a sink, or a Kubernetes object, like the subscriber." CssClass="ps-3">
                     <DeliveryTargetInput Id="@FieldId("dead-letter-target")" Label="Dead-letter service" Endpoint="Model.Spec.DeadLetter?.Endpoint" EndpointChanged="e => (Model.Spec.DeadLetter ??= new()).Endpoint = e"
-                                         Sink="@Model.Spec.DeadLetter?.Sink" SinkChanged="s => (Model.Spec.DeadLetter ??= new()).Sink = s" Sinks="sinks" Error="@ErrorOf("dead-letter-target")" Placeholder="https://dead-letters.example.com/events" />
+                                         Sink="@Model.Spec.DeadLetter?.Sink" SinkChanged="s => (Model.Spec.DeadLetter ??= new()).Sink = s"
+                                         Ref="Model.Spec.DeadLetter?.Ref" RefChanged="r => (Model.Spec.DeadLetter ??= new()).Ref = r" Sinks="sinks" Error="@ErrorOf("dead-letter-target")" Placeholder="https://dead-letters.example.com/events" />
                 </FormField>
             }
             <div class="form-check">
@@ -264,6 +281,8 @@
         ["metadata.name"] = ("name", 0),
         ["spec.subscriber.endpoint"] = ("target", 0),
         ["spec.subscriber.sink"] = ("target", 0),
+        ["spec.subscriber.ref"] = ("target", 0),
+        ["spec.subscriber.reply"] = ("reply-target", 0),
         ["spec.subscriber.rateLimit"] = ("rate-limit", 0),
         ["spec.subscriber.batch.maxSize"] = ("batch-size", 0),
         ["spec.subscriber.ordering.key"] = ("ordering-key", 0),
@@ -326,7 +345,8 @@
                     if (string.IsNullOrWhiteSpace(Model.Metadata.Name)) errors["name"] = "Enter a name";
                     else if (!ResourceNames.IsValid(Model.Metadata.Name)) errors["name"] = "Use lower-case letters, digits and dashes, starting and ending with a letter or a digit, up to 63 characters";
                 }
-                if (InvalidTarget(spec.Subscriber.Endpoint, spec.Subscriber.Sink) is { } subscriberError) errors["target"] = subscriberError;
+                if (InvalidTarget(spec.Subscriber.Endpoint, spec.Subscriber.Sink, spec.Subscriber.Ref) is { } subscriberError) errors["target"] = subscriberError;
+                if (spec.Subscriber.Reply is { } reply && InvalidTarget(reply.Endpoint, reply.Sink, reply.Ref) is { } replyError) errors["reply-target"] = replyError;
                 if (spec.Subscriber.RateLimit is <= 0) errors["rate-limit"] = "Enter a positive number, or leave empty for no limit";
                 if (spec.Subscriber.Batch is { MaxSize: < 1 }) errors["batch-size"] = "Enter at least 1";
                 if (spec.Subscriber.Ordering != null && !Regex.IsMatch(spec.Subscriber.Ordering.Key ?? string.Empty, "^[a-z0-9]+$")) errors["ordering-key"] = "Enter the name of a context attribute, made of lower-case letters and digits, e.g. subject";
@@ -350,7 +370,7 @@
                 break;
             case 3:
                 if (startMode == "offset" && spec.Stream?.Offset is not >= 0) errors["offset"] = "Enter an offset, 0 or more";
-                if (deadLetterMode == "send" && InvalidTarget(spec.DeadLetter?.Endpoint, spec.DeadLetter?.Sink) is { } deadLetterError) errors["dead-letter-target"] = deadLetterError;
+                if (deadLetterMode == "send" && InvalidTarget(spec.DeadLetter?.Endpoint, spec.DeadLetter?.Sink, spec.DeadLetter?.Ref) is { } deadLetterError) errors["dead-letter-target"] = deadLetterError;
                 break;
         }
     }
@@ -387,11 +407,11 @@
             }
             @(spec.Partition == null ? " of the stream" : $" of the {PartitionInput.Describe(spec.Partition.Type).ToLowerInvariant()} partition '{spec.Partition.Id}'"),
             @(startMode switch { "live" => "while it is active", "beginning" => "from the beginning", "offset" => $"from offset {spec.Stream?.Offset}", _ => "from now on" }),
-            to @(spec.Subscriber.Sink != null ? $"the sink '{spec.Subscriber.Sink}'" : spec.Subscriber.Endpoint?.ToString())@(spec.Subscriber.Endpoint?.Authentication?.Scheme is { } scheme ? $", authenticated with {scheme}" : "")@(spec.Mutation == null ? "" : spec.Mutation.Type == CloudEventMutationType.Webhook ? ", transformed by a webhook" : ", transformed by an expression").
+            to @DeliveryTargetDisplay.Describe(spec.Subscriber.Endpoint, spec.Subscriber.Sink, spec.Subscriber.Ref)@(spec.Subscriber.Reply is { } reply ? $", replies going to {DeliveryTargetDisplay.Describe(reply.Endpoint, reply.Sink, reply.Ref)}" : "")@(spec.Subscriber.Endpoint?.Authentication?.Scheme is { } scheme ? $", authenticated with {scheme}" : "")@(spec.Mutation == null ? "" : spec.Mutation.Type == CloudEventMutationType.Webhook ? ", transformed by a webhook" : ", transformed by an expression").
         </p>
         <ul class="small text-secondary mb-0">
             <li>@(spec.Subscriber.RetryPolicy == null ? "Failed deliveries are retried as its broker retries them." : $"Failed deliveries are retried {(spec.Subscriber.RetryPolicy.MaxAttempts < 0 ? "forever" : $"{spec.Subscriber.RetryPolicy.MaxAttempts ?? RetryPolicy.DefaultMaxAttempts} times")}.")</li>
-            <li>@(spec.DeadLetter == null ? "An event that cannot be delivered stops the subscription, until someone retries or skips it." : !spec.DeadLetter.IsForwarded ? "An event that cannot be delivered is set aside as a dead letter." : $"An event that cannot be delivered is sent to {(spec.DeadLetter.Sink != null ? $"the sink '{spec.DeadLetter.Sink}'" : spec.DeadLetter.Endpoint?.ToString())}.")</li>
+            <li>@(spec.DeadLetter == null ? "An event that cannot be delivered stops the subscription, until someone retries or skips it." : !spec.DeadLetter.IsForwarded ? "An event that cannot be delivered is set aside as a dead letter." : $"An event that cannot be delivered is sent to {DeliveryTargetDisplay.Describe(spec.DeadLetter.Endpoint, spec.DeadLetter.Sink, spec.DeadLetter.Ref)}.")</li>
             @if (spec.Suspended)
             {
                 <li>It is suspended: nothing is delivered until it is resumed.</li>
@@ -529,9 +549,16 @@
     /// Validates where events are delivered: an endpoint, over HTTP or over another transport, or a sink (see #218)
     /// </summary>
     /// <returns>Why the target is not valid, or null if it is</returns>
-    static string? InvalidTarget(Endpoint? endpoint, string? sink)
+    static string? InvalidTarget(Endpoint? endpoint, string? sink, AddressableReference? reference = null)
     {
-        if (sink != null) return endpoint == null ? null : "Deliver either to an endpoint or to a sink";
+        if ((endpoint == null ? 0 : 1) + (sink == null ? 0 : 1) + (reference == null ? 0 : 1) > 1) return "Deliver to either an endpoint, a sink or a Kubernetes object";
+        if (sink != null) return null;
+        if (reference != null)
+        {
+            if (string.IsNullOrWhiteSpace(reference.ApiVersion) || string.IsNullOrWhiteSpace(reference.Kind) || string.IsNullOrWhiteSpace(reference.Name)) return "Enter the API version, the kind and the name of the object";
+            if (!Regex.IsMatch(reference.ApiVersion, @"^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?v[0-9]+((alpha|beta)[0-9]+)?$")) return "Enter an API version such as serving.knative.dev/v1, or v1 for a Kubernetes service";
+            return null;
+        }
         return EndpointInput.Validate(endpoint, false);
     }
 

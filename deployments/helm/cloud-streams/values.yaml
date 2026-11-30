@@ -39,6 +39,9 @@ resources:
   kubernetes:
     # the Kubernetes namespace of the 'default' namespace of Cloud Streams. Defaults to the release's namespace
     defaultNamespace: ""
+    # the domain of the cluster, which the host names of Kubernetes services end with, e.g. orders-gateway.tenant-a.svc.cluster.local: the address gateways
+    # report, and the one of the Kubernetes services subscriptions refer to
+    clusterDomain: cluster.local
 
 # The operator, deployed in Kubernetes mode only: it validates the resources written to Kubernetes, and deploys gateways and brokers from their resources
 operator:

@@ -12,6 +12,7 @@
 	+ [Fundamentals](#fundamentals)
 	+ [Getting started](#getting-started)
 	+ [Kubernetes-native mode](#kubernetes-native-mode)
+	+ [Knative](#knative)
 	+ [Delivery and retries](#delivery-and-retries)
 	+ [Namespaces](#namespaces)
 	+ [Authentication](#authentication)
@@ -38,6 +39,7 @@ As event-driven architectures have become more popular, so too have the challeng
 - **Persistence**: Cloud Streams ensures that all consumed cloud events are persisted, guaranteeing that data is not lost and will eventually be delivered to the appropriate consumers. This feature is especially useful for mission-critical applications where data loss is not acceptable.
 - **Routing**: Cloud Streams provides flexible routing capabilities, allowing users to route cloud events based on declarative rules. This ensures that data is sent to the correct consumers, reducing data processing errors and improving system efficiency.
 - **Transports**: Cloud Streams delivers cloud events over HTTP, to Kafka topics, NATS subjects, AMQP exchanges and other Cloud Streams instances, and consumes them over HTTP and from Kafka topics, NATS subjects, AMQP queues, and PostgreSQL outboxes and changes.
+- **Knative**: Knative sources and triggers deliver to Cloud Streams gateways, subscriptions deliver to Knative Services, Brokers and Channels by reference, and subscribers may reply with cloud events, as Knative subscribers do.
 - **Signed deliveries**: Cloud Streams signs the deliveries of the endpoints that ask for it following the Standard Webhooks specification, so that subscribers can verify them with off-the-shelf libraries, and its gateways verify the signatures of their publishers the same way.
 - **Mutations**: Cloud Streams offers the capability to modify incoming events prior to sending them to subscribers, which allows for backward compatibility and the ability to remove or transform sensitive data.
 - **Fault Tolerance**: Cloud Streams provides fault tolerance by implementing atomic, configurable retry policies that enable brokers to resend missed events to a consumer that was previously unavailable or that responded with a non-success status code. This ensures that all missed events are eventually received by the consumer in the order they were originally posted. The retry policy enables potential errors to be fixed at the consumer level, without the risk of losing data.
@@ -288,7 +290,7 @@ Events:
 **Admission webhook.** Resources written to Kubernetes directly, e.g. with `kubectl`, are validated by the validators of the API, and refused with the same errors:
 
 ```text
-Error from server: admission webhook "resources.cloud-streams.io" denied the request: The subscription 'orders' is invalid: Exactly one of 'spec.subscriber.endpoint' and 'spec.subscriber.sink' must be set
+Error from server: admission webhook "resources.cloud-streams.io" denied the request: The subscription 'orders' is invalid: Exactly one of 'spec.subscriber.endpoint', 'spec.subscriber.sink' and 'spec.subscriber.ref' must be set
 ```
 
 - **Namespaces:** resources may only be created in a namespace of Cloud Streams.
@@ -374,6 +376,74 @@ It calls the subresources of the aggregated API `subresources.cloud-streams.io/v
 
    The resources of the `default` namespace go to `--default-namespace`, which must be the chart's `resources.kubernetes.defaultNamespace`, by default the release's namespace.
 4. Upgrade the release with `resources.store=kubernetes`. The operator then deploys the gateways and brokers of the copied resources: the chart no longer does. In Redis mode, they're marked as deployed outside the operator (`cloud-streams.io/workload: external`): the copy drops that annotation.
+
+### Knative
+
+Cloud Streams works alongside [Knative Eventing](https://knative.dev/docs/eventing/): Knative sources and triggers deliver to its gateways, its subscriptions deliver to Knative's addressable objects, and its subscribers may reply with cloud events, as Knative subscribers do. Nothing of Knative is required to run Cloud Streams. Delivering by reference needs the Kubernetes mode (see [Kubernetes-native mode](#kubernetes-native-mode)).
+
+**Knative to Cloud Streams.** A gateway's ingestion endpoint is a Knative sink. Refer to its service, with the path of the endpoint, which Knative resolves relative to the service:
+
+```yaml
+apiVersion: sources.knative.dev/v1
+kind: PingSource
+metadata:
+  name: pings
+  namespace: tenant-a
+spec:
+  schedule: "* * * * *"
+  data: '{"message":"ping"}'
+  sink:
+    ref: { apiVersion: v1, kind: Service, name: orders-gateway }   # the service of the gateway 'orders'
+    uri: /api/events/pub
+```
+
+- **Any source or trigger:** the same `sink`, or `subscriber` for a trigger, works for every Knative source, e.g. `ApiServerSource`, `KafkaSource` or `SinkBinding`, and for triggers and channel subscriptions.
+- **Address:** gateways report where they receive cloud events in their `status.address.url`, as Knative's Addressable duck type does, e.g. `http://orders-gateway.tenant-a.svc.cluster.local/api/events/pub`. Knative can't refer to a gateway as `kind: Gateway` though: it guesses the resource of a kind from its name, as `gatewaies`. Refer to its service, as above, or to that URL with `uri`.
+- **Content modes:** Knative delivers in the binary content mode, which gateways accept (see [Ingestion](#ingestion)).
+
+**Cloud Streams to Knative.** A subscriber, a reply destination or a dead-letter destination may be a `ref` to an addressable Kubernetes object of the subscription's namespace, in place of an `endpoint` or a `sink`:
+
+```yaml
+apiVersion: cloud-streams.io/v1
+kind: Subscription
+metadata:
+  name: billing
+  namespace: tenant-a
+spec:
+  filter: { type: sql, sql: "type LIKE 'order.%'" }
+  subscriber:
+    ref: { apiVersion: serving.knative.dev/v1, kind: Service, name: billing }
+  deadLetter:
+    ref: { apiVersion: eventing.knative.dev/v1, kind: Broker, name: dead-letters }
+```
+
+- **Addressable objects:** Knative Services, Brokers, Channels, Sequences and Parallels, any object that reports its address in its `status.address.url`, gateways, and Kubernetes services (`apiVersion: v1`, `kind: Service`), which are delivered to at `http://{name}.{namespace}.svc.{clusterDomain}/`.
+- **Resolution:** brokers read the object, and cache its address for 5 seconds. An object that doesn't exist, or reports no address yet, fails the delivery, which is retried as any other, and the subscription's subscriber state tells why, e.g. `Broker.eventing.knative.dev/v1 'default' of the Kubernetes namespace 'tenant-a' is not addressable, or not yet`.
+- **Rights:** brokers may read the objects of their namespace that Knative labels addressable. The chart's `<release>-broker` ClusterRole aggregates the ClusterRoles labelled `duck.knative.dev/addressable: "true"`, which Knative ships for its own kinds, and any you add for other kinds. The API, which redelivers dead letters, is bound to `<release>-addressable-resolver`, which aggregates the same.
+- **Cluster domain:** `resources.kubernetes.clusterDomain`, `cluster.local` by default, is the domain the addresses of services and gateways end with.
+- **Redis mode:** references can't be resolved there. A subscription that uses one keeps failing its deliveries, until it's changed.
+
+**Replies.** A Knative subscriber may respond to a cloud event with another one, which Knative publishes to the broker. A subscriber's `reply` does the same, to any destination:
+
+```yaml
+spec:
+  subscriber:
+    ref: { apiVersion: serving.knative.dev/v1, kind: Service, name: billing }
+    reply:
+      ref: { apiVersion: cloud-streams.io/v1, kind: Gateway, name: orders }   # or an endpoint, or a sink
+```
+
+- **What's a reply:** a response, with a success status code, that carries a structured or a binary cloud event, or a batch of them. Other responses, e.g. empty or plain text, aren't replies. Replies to a gateway go through its validation, authorization and deduplication, as any published cloud event.
+- **Failures:** a reply that can't be sent fails the delivery it answers, which is retried, whatever the subscriber's status code: the subscriber then receives the cloud event again. So does an invalid reply, e.g. a structured cloud event without a type, or one larger than 4 MiB.
+- **Loops:** a subscription whose filter selects the cloud events its subscriber replies with delivers them to it again. Filter them out, e.g. by type.
+- **Scope:** replies are only read from HTTP responses: a subscriber delivered to over another transport, e.g. Kafka, may not have a `reply`. They're read from batched and parallel deliveries too, and from redeliveries. Without a `reply`, responses are ignored, as before.
+
+**Dashboard and kubectl.** The subscription form delivers to an endpoint, a sink or a Kubernetes object, and sends replies elsewhere. `kubectl cloud-streams describe` shows references as kubectl names objects, e.g. `service.serving.knative.dev/billing`, and a subscription's replies.
+
+**Breaking changes:**
+- **Validation messages:** a subscriber must set exactly one of `endpoint`, `sink` and `ref`, and a dead-letter policy at most one of them, with new messages.
+- **The `<release>-broker` ClusterRole** is aggregated: its own rules moved to `<release>-broker-rules`. Edit that one, or add a ClusterRole labelled `cloud-streams.io/aggregate-to: <release>-broker`.
+- **`CloudEventHttpBinding`** moved from `CloudStreams.Gateway.Application.Services` to `CloudStreams.Core.Transports.Services`, since brokers read replies with it.
 
 ### Delivery and retries
 

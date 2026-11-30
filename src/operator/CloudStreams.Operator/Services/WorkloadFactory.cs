@@ -134,6 +134,19 @@ public class WorkloadFactory(OperatorOptions options, KubernetesResourceStoreOpt
     public virtual string GetCloudStreamsNamespace(string kubernetesNamespace) => kubernetesNamespace == store.DefaultNamespace ? Namespace.DefaultNamespaceName : kubernetesNamespace;
 
     /// <summary>
+    /// Gets where the specified gateway receives cloud events: the ingestion endpoint of its service, within the cluster, which it reports as its
+    /// <c>status.address</c>, so that subscriptions can refer to it
+    /// </summary>
+    /// <param name="resource">The gateway to get the address of</param>
+    /// <returns>The URL of the gateway's ingestion endpoint</returns>
+    public virtual Uri GetAddress(ManagedResource resource)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        if (resource.Kind != WorkloadKind.Gateway) throw new ArgumentException($"Only gateways are addressable, not {resource.Kind.Plural}", nameof(resource));
+        return new Uri($"http://{GetObjectName(resource.Kind, resource.Name)}.{resource.Namespace}.svc.{store.ClusterDomain}/api/events/pub");
+    }
+
+    /// <summary>
     /// Builds the objects of the workload of the specified resource
     /// </summary>
     /// <param name="resource">The gateway or the broker to build the workload of</param>
@@ -339,6 +352,7 @@ public class WorkloadFactory(OperatorOptions options, KubernetesResourceStoreOpt
             new("CloudStreams__Resources__Kubernetes__DefaultNamespace", store.DefaultNamespace),
             new("CloudStreams__Resources__Kubernetes__Namespaces__0", @namespace),
             new("CloudStreams__Resources__Kubernetes__CreateNamespaces", "false"),
+            new("CloudStreams__Resources__Kubernetes__ClusterDomain", store.ClusterDomain),
             // the 'kubernetes' secret provider reads the secrets of the workload's namespace, and the shared ones from the operator's namespace (see #281)
             new("CloudStreams__Secrets__Kubernetes__NamespacedSecrets", "true"),
             new("CloudStreams__Secrets__Kubernetes__DefaultNamespace", store.DefaultNamespace),

@@ -186,6 +186,7 @@ public class CloudEventSubscriptionManager(IResourceRepository resources, IJsonS
         var submitted = subscription with { Id = null, SinkCredential = null };
         resource.Spec.Subscriber.Endpoint = sink;
         resource.Spec.Subscriber.Sink = null;
+        resource.Spec.Subscriber.Ref = null;
         resource.Spec.Filter = filter;
         if (offset.HasValue || resource.Spec.Stream == null) resource.Spec.Stream = new() { Offset = offset ?? StreamPosition.EndOfStream };
         resource.Metadata.Annotations ??= new Dictionary<string, string>();
@@ -207,7 +208,7 @@ public class CloudEventSubscriptionManager(IResourceRepository resources, IJsonS
             catch (Exception) { /* an annotation edited by hand is ignored */ }
         }
         described ??= CloudEventSubscriptionFilter.Describe(resource);
-        return described with { Id = resource.GetName(), Sink = resource.Spec.Subscriber.Endpoint?.Uri.OriginalString ?? $"sink:{resource.Spec.Subscriber.Sink}", Protocol = CloudEventSubscription.HttpProtocol };
+        return described with { Id = resource.GetName(), Sink = resource.Spec.Subscriber.Endpoint?.Uri.OriginalString ?? (resource.Spec.Subscriber.Ref is { } reference ? $"ref:{reference.ApiVersion}/{reference.Kind}/{reference.Name}" : $"sink:{resource.Spec.Subscriber.Sink}"), Protocol = CloudEventSubscription.HttpProtocol };
     }
 
     static ProblemDetailsException Invalid(string detail) => new(new(InvalidSubscriptionProblemType, "Bad Request", (int)HttpStatusCode.BadRequest, detail));

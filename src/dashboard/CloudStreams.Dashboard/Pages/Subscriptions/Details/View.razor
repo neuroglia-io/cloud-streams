@@ -103,7 +103,12 @@
                     <div class="card-body">
                         <dl class="row small mb-0">
                             <dt class="col-5">Subscriber</dt>
-                            <dd class="col-7 text-break"><DeliveryTargetDisplay Endpoint="subscription.Spec.Subscriber.Endpoint" Sink="@subscription.Spec.Subscriber.Sink" /></dd>
+                            <dd class="col-7 text-break"><DeliveryTargetDisplay Endpoint="subscription.Spec.Subscriber.Endpoint" Sink="@subscription.Spec.Subscriber.Sink" Ref="subscription.Spec.Subscriber.Ref" /></dd>
+                            @if (subscription.Spec.Subscriber.Reply is { } reply)
+                            {
+                                <dt class="col-5">Replies</dt>
+                                <dd class="col-7 text-break"><DeliveryTargetDisplay Endpoint="reply.Endpoint" Sink="@reply.Sink" Ref="reply.Ref" /></dd>
+                            }
                             <dt class="col-5">Subscriber state</dt>
                             <dd class="col-7">
                                 @SubscriberBadge(subscription.Status?.Subscriber?.State ?? SubscriberState.Unknown)
@@ -152,7 +157,7 @@
                             <dt class="col-5">Last acknowledged</dt>
                             <dd class="col-7">@(subscription.Status?.Subscriber?.LastAcknowledgedAt?.LocalDateTime.ToString("G") ?? "never")</dd>
                             <dt class="col-5">Dead letters</dt>
-                            <dd class="col-7">@(subscription.Spec.DeadLetter == null ? "no: failed deliveries fault the subscription" : !subscription.Spec.DeadLetter.IsForwarded ? "stored" : $"sent to {DeliveryTargetDisplay.Describe(subscription.Spec.DeadLetter.Endpoint, subscription.Spec.DeadLetter.Sink)}")</dd>
+                            <dd class="col-7">@(subscription.Spec.DeadLetter == null ? "no: failed deliveries fault the subscription" : !subscription.Spec.DeadLetter.IsForwarded ? "stored" : $"sent to {DeliveryTargetDisplay.Describe(subscription.Spec.DeadLetter.Endpoint, subscription.Spec.DeadLetter.Sink, subscription.Spec.DeadLetter.Ref)}")</dd>
                         </dl>
                     </div>
                 </section>
@@ -216,7 +221,7 @@
                 }
                 else if (subscription.Spec.DeadLetter.IsForwarded)
                 {
-                    <p class="text-secondary mb-0">Events that cannot be delivered are sent to <span class="text-break"><DeliveryTargetDisplay Endpoint="subscription.Spec.DeadLetter.Endpoint" Sink="@subscription.Spec.DeadLetter.Sink" /></span>, which keeps their history.</p>
+                    <p class="text-secondary mb-0">Events that cannot be delivered are sent to <span class="text-break"><DeliveryTargetDisplay Endpoint="subscription.Spec.DeadLetter.Endpoint" Sink="@subscription.Spec.DeadLetter.Sink" Ref="subscription.Spec.DeadLetter.Ref" /></span>, which keeps their history.</p>
                 }
                 else if (deadLetters == null)
                 {

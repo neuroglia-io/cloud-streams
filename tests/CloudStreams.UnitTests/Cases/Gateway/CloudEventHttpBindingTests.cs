@@ -12,7 +12,7 @@
 // limitations under the License.
 
 using CloudStreams.Core.Application;
-using CloudStreams.Gateway.Application.Services;
+using CloudStreams.Core.Transports.Services;
 using System.Text;
 using System.Text.Json.Nodes;
 

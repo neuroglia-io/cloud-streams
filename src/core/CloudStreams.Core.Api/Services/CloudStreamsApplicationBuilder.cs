@@ -128,6 +128,8 @@ public class CloudStreamsApplicationBuilder
             this.Services.TryAddSingleton(TimeProvider.System);
             this.Services.TryAddSingleton<IHealthMonitorLeaseManager, KubernetesHealthMonitorLeaseManager>();
             this.Services.TryAddSingleton<Microsoft.AspNetCore.DataProtection.Repositories.IXmlRepository, KubernetesXmlRepository>();
+            // subscribers, replies and dead letters may refer to addressable Kubernetes objects, e.g. Knative Services, whose address is read from their status
+            this.Services.TryAddSingleton<CloudStreams.Core.Transports.Services.IAddressableResolver, KubernetesAddressableResolver>();
         }
         else
         {

@@ -139,4 +139,13 @@ public class SubscriptionTableTests
         Assert.Contains("\n  creationTimestamp: \"2026-11-29T12:00:00Z\"\n", output);
     }
 
+    [Theory]
+    [InlineData("""{"spec":{"subscriber":{"ref":{"apiVersion":"serving.knative.dev/v1","kind":"Service","name":"billing"}}}}""", "service.serving.knative.dev/billing")]
+    [InlineData("""{"spec":{"subscriber":{"ref":{"apiVersion":"v1","kind":"Service","name":"billing"}}}}""", "service/billing")]
+    [InlineData("""{"spec":{"subscriber":{"sink":"billing"}}}""", "sink/billing")]
+    public void A_Subscriber_Should_Be_Described_As_Kubectl_Names_Objects(string subscription, string expected)
+    {
+        Assert.Equal(expected, CloudStreams.Kubectl.Models.SubscriptionHelper.GetSubscriber(JsonNode.Parse(subscription)));
+    }
+
 }

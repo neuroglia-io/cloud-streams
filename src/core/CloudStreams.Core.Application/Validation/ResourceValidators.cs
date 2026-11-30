@@ -156,8 +156,13 @@ public class SubscriptionValidator
             this.RuleFor(s => s.Spec.Subscriber).NotNull().OverridePropertyName("spec.subscriber").WithName("spec.subscriber");
             this.When(s => s.Spec.Subscriber != null, () =>
             {
-                this.RuleFor(s => s.Spec.Subscriber).Must(s => (s.Endpoint == null) != string.IsNullOrWhiteSpace(s.Sink)).OverridePropertyName("spec.subscriber").WithName("spec.subscriber")
-                    .WithMessage("Exactly one of 'spec.subscriber.endpoint' and 'spec.subscriber.sink' must be set");
+                this.RuleFor(s => s.Spec.Subscriber).Must(s => (s.Endpoint == null ? 0 : 1) + (string.IsNullOrWhiteSpace(s.Sink) ? 0 : 1) + (s.Ref == null ? 0 : 1) == 1).OverridePropertyName("spec.subscriber").WithName("spec.subscriber")
+                    .WithMessage("Exactly one of 'spec.subscriber.endpoint', 'spec.subscriber.sink' and 'spec.subscriber.ref' must be set");
+                this.RuleFor(s => s.Spec.Subscriber.Ref).Custom((reference, context) => { foreach (var (path, error) in DestinationValidator.ValidateReference(reference, "spec.subscriber.ref")) context.AddFailure(path, error); }).When(s => s.Spec.Subscriber.Ref != null);
+                this.RuleFor(s => s.Spec.Subscriber.Reply).Custom((reply, context) => { foreach (var (path, error) in DestinationValidator.Validate(reply!, "spec.subscriber.reply")) context.AddFailure(path, error); }).When(s => s.Spec.Subscriber.Reply != null);
+                // replies are read from HTTP responses: the subscribers of other transports never respond with cloud events
+                this.RuleFor(s => s.Spec.Subscriber.Reply).Null().When(s => s.Spec.Subscriber.Endpoint?.Uri != null && TransportAddress.IsTransport(s.Spec.Subscriber.Endpoint.Uri)).OverridePropertyName("spec.subscriber.reply").WithName("spec.subscriber.reply")
+                    .WithMessage("'spec.subscriber.reply' only applies to subscribers delivered to over HTTP, whose responses may carry cloud events");
                 this.RuleFor(s => s.Spec.Subscriber.Endpoint).Custom((endpoint, context) => { foreach (var (path, error) in EndpointValidator.Validate(endpoint, false, "spec.subscriber.endpoint")) context.AddFailure(path, error); }).When(s => s.Spec.Subscriber.Endpoint != null);
                 this.RuleFor(s => s.Spec.Subscriber.Sink).Must(ResourceValidationRules.IsResourceName).When(s => s.Spec.Subscriber.Sink != null).OverridePropertyName("spec.subscriber.sink").WithName("spec.subscriber.sink")
                     .WithMessage("'spec.subscriber.sink' must be the name of a sink");
@@ -200,8 +205,9 @@ public class SubscriptionValidator
             this.RuleFor(s => s.Spec.DeadLetter!.Endpoint).Custom((endpoint, context) => { foreach (var (path, error) in EndpointValidator.Validate(endpoint, false, "spec.deadLetter.endpoint")) context.AddFailure(path, error); }).When(s => s.Spec.DeadLetter?.Endpoint != null);
             this.RuleFor(s => s.Spec.DeadLetter!.Sink).Must(ResourceValidationRules.IsResourceName).When(s => s.Spec.DeadLetter?.Sink != null).OverridePropertyName("spec.deadLetter.sink").WithName("spec.deadLetter.sink")
                 .WithMessage("'spec.deadLetter.sink' must be the name of a sink");
-            this.RuleFor(s => s.Spec.DeadLetter).Must(d => d!.Endpoint == null || d.Sink == null).When(s => s.Spec.DeadLetter != null).OverridePropertyName("spec.deadLetter").WithName("spec.deadLetter")
-                .WithMessage("'spec.deadLetter.endpoint' and 'spec.deadLetter.sink' cannot be combined");
+            this.RuleFor(s => s.Spec.DeadLetter!.Ref).Custom((reference, context) => { foreach (var (path, error) in DestinationValidator.ValidateReference(reference, "spec.deadLetter.ref")) context.AddFailure(path, error); }).When(s => s.Spec.DeadLetter?.Ref != null);
+            this.RuleFor(s => s.Spec.DeadLetter).Must(d => (d!.Endpoint == null ? 0 : 1) + (d.Sink == null ? 0 : 1) + (d.Ref == null ? 0 : 1) <= 1).When(s => s.Spec.DeadLetter != null).OverridePropertyName("spec.deadLetter").WithName("spec.deadLetter")
+                .WithMessage("At most one of 'spec.deadLetter.endpoint', 'spec.deadLetter.sink' and 'spec.deadLetter.ref' may be set");
         });
     }
 

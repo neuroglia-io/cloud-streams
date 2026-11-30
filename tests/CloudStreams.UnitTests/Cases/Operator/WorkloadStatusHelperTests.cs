@@ -170,4 +170,13 @@ public class WorkloadStatusHelperTests
         Assert.True(WorkloadStatusHelper.HasChanged(reported, WorkloadStatusHelper.GetConditions(reported, Deployment(2, 1, 2), null, Now), 1));
     }
 
+    [Fact]
+    public void A_New_Address_Should_Change_The_Status()
+    {
+        var reported = Resource() with { AvailableReplicas = 2, Address = "http://orders-gateway.tenant-a.svc.cluster.local/api/events/pub" };
+        Assert.False(WorkloadStatusHelper.HasChanged(reported, [], 2, reported.Address));
+        Assert.False(WorkloadStatusHelper.HasChanged(reported, [], 2));
+        Assert.True(WorkloadStatusHelper.HasChanged(reported with { Address = null }, [], 2, "http://orders-gateway.tenant-a.svc.cluster.local/api/events/pub"));
+    }
+
 }

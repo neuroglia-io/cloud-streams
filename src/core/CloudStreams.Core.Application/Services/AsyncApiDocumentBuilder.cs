@@ -122,7 +122,7 @@ public class AsyncApiDocumentBuilder(IJsonSerializer serializer)
             foreach (var messageKey in messageKeys) channelMessages[messageKey] = Ref($"#/components/messages/{messageKey}");
             channels[subscriptionKey] = new JsonObject()
             {
-                ["address"] = subscription.Spec.Subscriber.Sink != null ? $"sink:{subscription.Spec.Subscriber.Sink}" : subscription.Spec.Subscriber.Endpoint?.Uri?.OriginalString ?? string.Empty,
+                ["address"] = subscription.Spec.Subscriber.Sink != null ? $"sink:{subscription.Spec.Subscriber.Sink}" : subscription.Spec.Subscriber.Ref is { } reference ? $"ref:{reference.ApiVersion}/{reference.Kind}/{reference.Name}" : subscription.Spec.Subscriber.Endpoint?.Uri?.OriginalString ?? string.Empty,
                 ["title"] = $"Subscription '{subscription.GetName()}'",
                 ["description"] = $"Where the subscription '{subscription.GetName()}' delivers cloud events. It may deliver any of the namespace's events its partition and filter select",
                 ["servers"] = new JsonArray(Ref($"#/servers/{subscriptionKey}")),
@@ -259,6 +259,10 @@ public class AsyncApiDocumentBuilder(IJsonSerializer serializer)
         if (subscriber.Batch != null) delivery["batch"] = this.ToNode(subscriber.Batch);
         if (subscriber.Ordering != null) delivery["ordering"] = this.ToNode(subscriber.Ordering);
         if (subscriber.Sink != null) delivery["sink"] = subscriber.Sink;
+        if (subscriber.Ref != null) delivery["ref"] = this.ToNode(subscriber.Ref);
+        if (subscriber.Reply != null) delivery["reply"] = subscriber.Reply.Sink != null ? $"sink:{subscriber.Reply.Sink}"
+            : subscriber.Reply.Ref is { } reply ? $"ref:{reply.ApiVersion}/{reply.Kind}/{reply.Name}"
+            : subscriber.Reply.Endpoint?.Uri?.OriginalString;
         delivery["signed"] = subscriber.Endpoint?.Signing != null;
         return delivery;
     }
@@ -275,6 +279,13 @@ public class AsyncApiDocumentBuilder(IJsonSerializer serializer)
             ["protocol"] = "cloud-streams-sink",
             ["title"] = $"Sink '{subscriber.Sink}'",
             ["description"] = $"The sink '{subscriber.Sink}' of the namespace, whose endpoint the subscription '{subscription.GetName()}' delivers to"
+        };
+        if (subscriber.Ref != null) return new JsonObject()
+        {
+            ["host"] = subscriber.Ref.Name,
+            ["protocol"] = "http",
+            ["title"] = $"{subscriber.Ref.Kind} '{subscriber.Ref.Name}'",
+            ["description"] = $"The {subscriber.Ref.Kind} '{subscriber.Ref.Name}' ({subscriber.Ref.ApiVersion}) of the namespace, which the subscription '{subscription.GetName()}' delivers to at the address its status reports"
         };
         var uri = subscriber.Endpoint?.Uri;
         var server = new JsonObject()
