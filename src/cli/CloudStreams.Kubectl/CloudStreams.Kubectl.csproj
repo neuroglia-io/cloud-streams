@@ -8,7 +8,7 @@
     <AssemblyName>kubectl-cloud_streams</AssemblyName>
     <RootNamespace>CloudStreams.Kubectl</RootNamespace>
     <IsPackable>false</IsPackable>
-	<VersionPrefix>1.0.0</VersionPrefix>
+	<VersionPrefix>1.1.0</VersionPrefix>
 	<AssemblyVersion>$(VersionPrefix)</AssemblyVersion>
 	<FileVersion>$(VersionPrefix)</FileVersion>
 	<NeutralLanguage>en</NeutralLanguage>
