@@ -229,12 +229,31 @@ public sealed class DeliveryTests(CloudStreamsFixture fixture, ITestOutputHelper
     }
 
     [Fact]
+    public async Task A_Subscriber_That_Answers_Accepted_Should_Acknowledge_Its_Events_By_Default()
+    {
+        // arrange: the subscriber answers '202 Accepted', meaning it took the event over, as many ingestion endpoints do
+        var endpoint = fixture.Subscriber.Register(Name(), _ => 202);
+        await SubscribeAsync(Name(), Source(), endpoint);
+
+        // act
+        await PublishAsync(Source(), 3);
+        await endpoint.WaitForAsync(3);
+
+        // assert: every event is delivered once, and acknowledged, without any acknowledgement left pending
+        var subscription = await WaitForAsync(Name(), s => s.Status?.Stream?.AckedOffset == 3, "the three events acknowledged");
+        Assert.Null(subscription.Status!.Subscriber?.PendingAck);
+        Assert.Null(subscription.Status.Stream!.Fault);
+        Assert.Equal(3, endpoint.Deliveries.Count);
+        Assert.All(endpoint.Deliveries, d => Assert.True(string.IsNullOrEmpty(d.AckToken)));
+    }
+
+    [Fact]
     public async Task A_Deferred_Acknowledgement_Should_Suspend_Delivery_Until_The_Subscriber_Calls_Back()
     {
         // arrange: the subscriber defers the acknowledgement of every first delivery of an event
         var seen = new HashSet<string>();
         var endpoint = fixture.Subscriber.Register(Name(), delivery => { lock (seen) return seen.Add(delivery.Id) ? 202 : 200; });
-        await SubscribeAsync(Name(), Source(), endpoint);
+        await SubscribeAsync(Name(), Source(), endpoint, s => s.Subscriber.Ack = new() { Mode = AcknowledgementMode.Deferred });
 
         // act
         await PublishAsync(Source(), 2);

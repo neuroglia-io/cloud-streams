@@ -664,7 +664,20 @@ OffsetCommits:                   # e.g. CLOUDSTREAMS_BROKER_OFFSETCOMMITS__BATCH
 
 #### Deferred acknowledgement
 
-A subscriber whose processing takes a while doesn't have to hold the connection open, or acknowledge an event it hasn't processed yet. It can defer the acknowledgement by responding `202 Accepted`, and call back once it is done. Every delivery to a subscription that tracks a stream offset carries the headers needed to do so:
+A subscriber whose processing takes a while doesn't have to hold the connection open, or acknowledge an event it hasn't processed yet. It can defer the acknowledgement by responding `202 Accepted`, and call back once it is done. Deferring is opt-in: by default, `202 Accepted` is a success like any other, since many subscribers, such as ingestion endpoints and queues, answer it to mean that they took the event over.
+
+```yaml
+spec:
+  subscriber:
+    ack:
+      mode: deferred     # immediate (the default), or deferred
+      timeout: PT5M      # deferred only: how long the subscriber may take to call back
+```
+
+- **Broker default:** `spec.dispatch.ack.mode` sets the mode of the broker's subscriptions that don't set one, `immediate` by default.
+- **Where it applies:** a subscription that tracks a stream offset, delivers events one by one, i.e. without `batch` nor `ordering`, and delivers over HTTP. A subscription that sets `deferred` otherwise is refused.
+
+Every delivery of a subscription that defers acknowledgements carries the headers needed to do so:
 
 | Header | Description |
 |---|---|
@@ -676,7 +689,7 @@ A subscriber whose processing takes a while doesn't have to hold the connection 
 | Subscriber response | Broker behaviour |
 |---|---|
 | `2xx` other than `202` | The event is acknowledged: the offset is committed and the next event is delivered |
-| `202 Accepted` | Delivery is suspended until the subscriber calls back, or the acknowledgement expires |
+| `202 Accepted` | In the deferred mode, delivery is suspended until the subscriber calls back, or the acknowledgement expires. Otherwise, the event is acknowledged |
 | non-`2xx` | The delivery failed, and is retried according to the retry policy |
 
 To resolve a deferred acknowledgement, the subscriber calls the gateway:
@@ -688,7 +701,7 @@ POST /api/resources/v1/namespaces/{namespace}/subscriptions/{name}/nack   { "tok
 
 Both return `204` on success, and `409` if the token doesn't match a pending acknowledgement (unknown subscription or token, already used, or expired), so as not to reveal which subscriptions exist. A subscriber may call back as soon as it has responded: a token that the broker has yet to record as pending is given a few seconds to become so before being refused. Only a hash of the token is stored in the subscription's status. The token is the only authorization required, so these endpoints are anonymous even when the dashboard requires users to sign in.
 
-An event that isn't resolved within `spec.subscriber.ack.timeout` (broker default `spec.dispatch.ack.timeout`, otherwise `PT5M`) is redelivered. The exception is a subscriber that has never called back: it most likely uses `202` to mean "done", so the subscription is faulted with a message saying to return `200 OK` instead. A pending acknowledgement is stored in `status.subscriber.pendingAck`, so it survives a broker restart. Only one event is ever in flight, so ordering is preserved.
+An event that isn't resolved within `spec.subscriber.ack.timeout` (broker default `spec.dispatch.ack.timeout`, otherwise `PT5M`) is redelivered. The exception is a subscriber that has never called back: it most likely uses `202` to mean "done", so the subscription is faulted with a message saying to set `spec.subscriber.ack.mode` to `immediate`, or to return `200 OK`. A pending acknowledgement is stored in `status.subscriber.pendingAck`, so it survives a broker restart. One restored by a subscription that no longer defers is forgotten, and its event redelivered. Only one event is ever in flight, so ordering is preserved.
 
 The gateway's own ingestion endpoint (`POST /api/events/pub`) now responds `204 No Content`, since events are persisted by the time it responds. This keeps a subscription that bridges two Cloud Streams instances from suspending on every event. The `cloudstreams-outcome` response header tells whether the event has been `stored`, or `ignored` because the gateway's split-horizon policy detected a loop (`loopAction: ignore`). Ignored events are counted by the `cloud_streams_gateway_events_ignored_count` metric, rather than as rejected.
 

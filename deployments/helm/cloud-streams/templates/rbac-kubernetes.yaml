@@ -123,6 +123,7 @@ metadata:
   name: {{ $fullname }}-broker
   labels:
     {{- include "cloud-streams.labels" . | nindent 4 }}
+# its rules are set, and owned, by the aggregation controller: declaring them, even empty, would conflict with it when the release is upgraded with server-side apply
 aggregationRule:
   clusterRoleSelectors:
     - matchLabels:
@@ -131,8 +132,6 @@ aggregationRule:
         cloud-streams.io/aggregate-to: {{ printf "%s-addressable-resolver" $fullname | trunc 63 | trimSuffix "-" }}
     - matchLabels:
         duck.knative.dev/addressable: "true"
-# the rules are set by the aggregation controller
-rules: []
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -216,14 +215,13 @@ metadata:
   name: {{ $fullname }}-addressable-resolver
   labels:
     {{- include "cloud-streams.labels" . | nindent 4 }}
+# its rules are set, and owned, by the aggregation controller: declaring them, even empty, would conflict with it when the release is upgraded with server-side apply
 aggregationRule:
   clusterRoleSelectors:
     - matchLabels:
         cloud-streams.io/aggregate-to: {{ printf "%s-addressable-resolver" $fullname | trunc 63 | trimSuffix "-" }}
     - matchLabels:
         duck.knative.dev/addressable: "true"
-# the rules are set by the aggregation controller
-rules: []
 ---
 # The addressable objects of Kubernetes itself and of Cloud Streams: services, addressed by their host name, and gateways
 apiVersion: rbac.authorization.k8s.io/v1

@@ -93,8 +93,12 @@ spec:
                       description: The maximum amount of time, as an ISO 8601 duration, to wait for a subscriber to respond to a single delivery attempt. Defaults to PT100S
                     ack:
                       type: object
-                      description: Configures the deferred acknowledgement of the cloud events dispatched by the broker, unless overridden by the subscription
+                      description: Configures how subscribers acknowledge the cloud events dispatched by the broker, unless overridden by the subscription
                       properties:
+                        mode:
+                          type: string
+                          enum: [ immediate, deferred ]
+                          description: How subscribers acknowledge cloud events. immediate, where 202 Accepted is a success like any other, or deferred, where it defers the acknowledgement until the subscriber calls back. Defaults to immediate
                         timeout:
                           type: string
                           description: The maximum amount of time, as an ISO 8601 duration, a cloud event whose acknowledgement has been deferred may remain unacknowledged before it is redelivered. Defaults to PT5M

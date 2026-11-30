@@ -85,7 +85,18 @@ public class ResourceValidationTests
         { "spec.subscriber.reply", s => { s.Subscriber.Endpoint = new Uri("kafka://kafka:9092/orders"); s.Subscriber.Reply = new() { Ref = new("cloud-streams.io/v1", "Gateway", "orders") }; } },
         { "spec.deadLetter", s => s.DeadLetter = new() { Sink = "dead-letters", Ref = new("eventing.knative.dev/v1", "Broker", "dead-letters") } },
         { "spec.deadLetter.ref.apiVersion", s => s.DeadLetter = new() { Ref = new("", "Broker", "dead-letters") } },
+        { "spec.subscriber.ack.timeout", s => s.Subscriber.Ack = new() { Mode = AcknowledgementMode.Immediate, Timeout = Duration.FromMinutes(1) } },
+        { "spec.subscriber.ack.mode", s => { s.Subscriber.Ack = new() { Mode = AcknowledgementMode.Deferred }; s.Subscriber.Batch = new() { MaxSize = 10 }; } },
+        { "spec.subscriber.ack.mode", s => { s.Subscriber.Ack = new() { Mode = AcknowledgementMode.Deferred }; s.Stream = null; } },
+        { "spec.subscriber.ack.mode", s => { s.Subscriber.Ack = new() { Mode = AcknowledgementMode.Deferred }; s.Subscriber.Endpoint = new Uri("kafka://kafka:9092/orders"); } },
     };
+
+    [Fact]
+    public void A_Subscription_Whose_Subscriber_Defers_Its_Acknowledgements_Should_Be_Valid()
+    {
+        Assert.True(new SubscriptionValidator().Validate(Subscription(s => s.Subscriber.Ack = new() { Mode = AcknowledgementMode.Deferred, Timeout = Duration.FromMinutes(1) })).IsValid);
+        Assert.True(new SubscriptionValidator().Validate(Subscription(s => s.Subscriber.Ack = new() { Mode = AcknowledgementMode.Immediate })).IsValid);
+    }
 
     [Fact]
     public void A_Subscription_That_Delivers_To_An_Addressable_Object_And_Sends_Replies_Should_Be_Valid()

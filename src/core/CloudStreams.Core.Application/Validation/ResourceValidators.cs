@@ -176,6 +176,15 @@ public class SubscriptionValidator
                 this.RuleFor(s => s.Spec.Subscriber.Ordering!.MaxInFlight).GreaterThan(0).When(s => s.Spec.Subscriber.Ordering?.MaxInFlight != null).OverridePropertyName("spec.subscriber.ordering.maxInFlight").WithName("spec.subscriber.ordering.maxInFlight");
                 this.RuleFor(s => s.Spec.Subscriber).Must(s => s.Batch == null || s.Ordering == null).OverridePropertyName("spec.subscriber").WithName("spec.subscriber")
                     .WithMessage("'spec.subscriber.batch' and 'spec.subscriber.ordering' cannot be combined");
+                // a subscriber that acknowledges immediately has nothing to time out, and one that defers can only do so where deliveries are acknowledged one by one, over HTTP
+                this.RuleFor(s => s.Spec.Subscriber.Ack!.Timeout).Null().When(s => s.Spec.Subscriber.Ack?.Mode == AcknowledgementMode.Immediate).OverridePropertyName("spec.subscriber.ack.timeout").WithName("spec.subscriber.ack.timeout")
+                    .WithMessage("'spec.subscriber.ack.timeout' only applies to the deferred mode");
+                this.RuleFor(s => s.Spec.Subscriber.Ack!.Mode).Must((s, _) => s.Spec.Subscriber.Batch == null && s.Spec.Subscriber.Ordering == null).When(s => s.Spec.Subscriber.Ack?.Mode == AcknowledgementMode.Deferred)
+                    .OverridePropertyName("spec.subscriber.ack.mode").WithName("spec.subscriber.ack.mode").WithMessage("Deferred acknowledgements cannot be combined with 'spec.subscriber.batch' nor 'spec.subscriber.ordering', which commit whole pages");
+                this.RuleFor(s => s.Spec.Subscriber.Ack!.Mode).Must((s, _) => s.Spec.Stream != null).When(s => s.Spec.Subscriber.Ack?.Mode == AcknowledgementMode.Deferred)
+                    .OverridePropertyName("spec.subscriber.ack.mode").WithName("spec.subscriber.ack.mode").WithMessage("Deferred acknowledgements require 'spec.stream': a subscription that tracks no offset has nothing to suspend nor to rewind");
+                this.RuleFor(s => s.Spec.Subscriber.Ack!.Mode).Must((s, _) => s.Spec.Subscriber.Endpoint?.Uri == null || !TransportAddress.IsTransport(s.Spec.Subscriber.Endpoint.Uri)).When(s => s.Spec.Subscriber.Ack?.Mode == AcknowledgementMode.Deferred)
+                    .OverridePropertyName("spec.subscriber.ack.mode").WithName("spec.subscriber.ack.mode").WithMessage("Deferred acknowledgements only apply to subscribers delivered to over HTTP");
             });
             this.When(s => s.Spec.Partition != null, () =>
             {

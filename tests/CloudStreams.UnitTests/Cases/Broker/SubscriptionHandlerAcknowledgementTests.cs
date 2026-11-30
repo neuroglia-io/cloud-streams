@@ -20,6 +20,11 @@ public class SubscriptionHandlerAcknowledgementTests
 {
 
     /// <summary>
+    /// Makes the subscribers of the broker defer their acknowledgements, as these tests need
+    /// </summary>
+    internal static void Deferred(CloudStreams.Core.Resources.Broker broker) => (broker.Spec.Dispatch ??= new()).Ack = new() { Mode = AcknowledgementMode.Deferred };
+
+    /// <summary>
     /// Simulates what the gateway does when the subscriber calls back, as seen by the broker through the resource watch: first the pending acknowledgement
     /// the broker recorded, then its resolution
     /// </summary>
@@ -45,7 +50,7 @@ public class SubscriptionHandlerAcknowledgementTests
     public async Task Every_Delivery_Should_Advertise_How_To_Defer_Its_Acknowledgement()
     {
         // arrange
-        await using var context = await BrokerTestContext.CreateAsync(configureBroker: b => b.Spec.Dispatch = new() { Ack = new() { CallbackUri = new("https://cloud-streams.example.com/") } });
+        await using var context = await BrokerTestContext.CreateAsync(configureBroker: b => b.Spec.Dispatch = new() { Ack = new() { Mode = AcknowledgementMode.Deferred, CallbackUri = new("https://cloud-streams.example.com/") } });
 
         // act
         await context.Handler.DispatchRecordAsync(BrokerTestContext.CreateRecord(41));
@@ -62,7 +67,7 @@ public class SubscriptionHandlerAcknowledgementTests
     public async Task Accepted_Should_Suspend_Delivery_Without_Acknowledging_The_Event()
     {
         // arrange
-        await using var context = await BrokerTestContext.CreateAsync(StubHttpMessageHandler.AlwaysResponds(HttpStatusCode.Accepted));
+        await using var context = await BrokerTestContext.CreateAsync(configureBroker: Deferred, http: StubHttpMessageHandler.AlwaysResponds(HttpStatusCode.Accepted));
 
         // act
         await context.Handler.DispatchRecordAsync(BrokerTestContext.CreateRecord(41));
@@ -84,7 +89,7 @@ public class SubscriptionHandlerAcknowledgementTests
     public async Task Acknowledgement_Should_Resume_Delivery_After_The_Acknowledged_Event()
     {
         // arrange
-        await using var context = await BrokerTestContext.CreateAsync(StubHttpMessageHandler.Responds(HttpStatusCode.Accepted, HttpStatusCode.OK), streamLength: 3);
+        await using var context = await BrokerTestContext.CreateAsync(configureBroker: Deferred, http: StubHttpMessageHandler.Responds(HttpStatusCode.Accepted, HttpStatusCode.OK), streamLength: 3);
         await context.Handler.DispatchRecordAsync(context.EventStore.Records[0]);
 
         // act
@@ -102,7 +107,7 @@ public class SubscriptionHandlerAcknowledgementTests
     public async Task Negative_Acknowledgement_Should_Redeliver_The_Event()
     {
         // arrange
-        await using var context = await BrokerTestContext.CreateAsync(StubHttpMessageHandler.Responds(HttpStatusCode.Accepted, HttpStatusCode.OK), streamLength: 2);
+        await using var context = await BrokerTestContext.CreateAsync(configureBroker: Deferred, http: StubHttpMessageHandler.Responds(HttpStatusCode.Accepted, HttpStatusCode.OK), streamLength: 2);
         await context.Handler.DispatchRecordAsync(context.EventStore.Records[0]);
 
         // act
@@ -118,7 +123,7 @@ public class SubscriptionHandlerAcknowledgementTests
     public async Task Expired_Acknowledgement_From_A_Subscriber_That_Never_Called_Back_Should_Fault_The_Subscription()
     {
         // arrange - the subscriber most likely misuses '202 Accepted' to mean "done"
-        await using var context = await BrokerTestContext.CreateAsync(StubHttpMessageHandler.AlwaysResponds(HttpStatusCode.Accepted),
+        await using var context = await BrokerTestContext.CreateAsync(configureBroker: Deferred, http: StubHttpMessageHandler.AlwaysResponds(HttpStatusCode.Accepted),
             configureSubscription: s => s.Spec.Subscriber.Ack = new() { Timeout = Duration.FromMilliseconds(150) });
 
         // act
@@ -141,7 +146,7 @@ public class SubscriptionHandlerAcknowledgementTests
     public async Task Expired_Acknowledgement_Should_Otherwise_Redeliver_The_Event()
     {
         // arrange
-        await using var context = await BrokerTestContext.CreateAsync(StubHttpMessageHandler.Responds(HttpStatusCode.Accepted, HttpStatusCode.OK), streamLength: 1,
+        await using var context = await BrokerTestContext.CreateAsync(configureBroker: Deferred, http: StubHttpMessageHandler.Responds(HttpStatusCode.Accepted, HttpStatusCode.OK), streamLength: 1,
             configureSubscription: s =>
             {
                 s.Spec.Subscriber.Ack = new() { Timeout = Duration.FromMilliseconds(150) };
@@ -178,7 +183,7 @@ public class SubscriptionHandlerAcknowledgementTests
     public async Task A_Pending_Acknowledgement_Should_Survive_A_Broker_Restart()
     {
         // arrange
-        await using var context = await BrokerTestContext.CreateAsync(streamLength: 2,
+        await using var context = await BrokerTestContext.CreateAsync(configureBroker: Deferred, streamLength: 2,
             configureSubscription: s => s.Status!.Subscriber!.PendingAck = new() { Offset = 0, Token = "pending-token", ExpiresAt = DateTimeOffset.UtcNow.AddHours(1) });
 
         // act
@@ -188,6 +193,58 @@ public class SubscriptionHandlerAcknowledgementTests
         Assert.True(context.Handler.IsOutOfSync);
         Assert.Equal(0, context.Http.AttemptCount);
         Assert.Equal(1, context.Metrics.PendingAcknowledgements);
+    }
+
+    [Fact]
+    public async Task Accepted_Should_Be_A_Plain_Success_By_Default()
+    {
+        // arrange - neither the subscription nor its broker defers acknowledgements
+        await using var context = await BrokerTestContext.CreateAsync(StubHttpMessageHandler.AlwaysResponds(HttpStatusCode.Accepted));
+
+        // act
+        await context.Handler.DispatchRecordAsync(BrokerTestContext.CreateRecord(41));
+        await context.Handler.DispatchRecordAsync(BrokerTestContext.CreateRecord(42));
+
+        // assert - no token is offered, nothing is suspended, and both events are delivered
+        Assert.All(context.Http.Attempts, a => Assert.False(a.Headers.ContainsKey(CloudStreamsHeaders.AckToken)));
+        Assert.False(context.Patches.Touched("/status/subscriber/pendingAck"));
+        Assert.False(context.Handler.IsOutOfSync);
+        Assert.Equal(2, context.Http.AttemptCount);
+        Assert.Equal([DeliveryOutcome.Delivered, DeliveryOutcome.Delivered], context.Metrics.DeliveryDurations.Select(d => d.Outcome));
+    }
+
+    [Fact]
+    public async Task The_Mode_Of_A_Subscription_Should_Override_The_One_Of_Its_Broker()
+    {
+        // arrange
+        await using var immediate = await BrokerTestContext.CreateAsync(StubHttpMessageHandler.AlwaysResponds(HttpStatusCode.Accepted), configureBroker: Deferred,
+            configureSubscription: s => s.Spec.Subscriber.Ack = new() { Mode = AcknowledgementMode.Immediate });
+        await using var deferred = await BrokerTestContext.CreateAsync(StubHttpMessageHandler.AlwaysResponds(HttpStatusCode.Accepted),
+            configureSubscription: s => s.Spec.Subscriber.Ack = new() { Mode = AcknowledgementMode.Deferred });
+
+        // act
+        await immediate.Handler.DispatchRecordAsync(BrokerTestContext.CreateRecord(41));
+        await deferred.Handler.DispatchRecordAsync(BrokerTestContext.CreateRecord(41));
+
+        // assert
+        Assert.False(immediate.Http.Attempts.Single().Headers.ContainsKey(CloudStreamsHeaders.AckToken));
+        Assert.False(immediate.Handler.IsOutOfSync);
+        Assert.True(deferred.Http.Attempts.Single().Headers.ContainsKey(CloudStreamsHeaders.AckToken));
+        Assert.True(deferred.Handler.IsOutOfSync);
+    }
+
+    [Fact]
+    public async Task A_Pending_Acknowledgement_Should_Be_Forgotten_Once_Its_Subscriber_No_Longer_Defers()
+    {
+        // arrange - an acknowledgement deferred by a version that deferred on any '202 Accepted', restored by one that doesn't
+        await using var context = await BrokerTestContext.CreateAsync(streamLength: 2,
+            configureSubscription: s => s.Status!.Subscriber!.PendingAck = new() { Offset = 0, Token = "pending-token", ExpiresAt = DateTimeOffset.UtcNow.AddHours(1) });
+
+        // assert - it isn't awaited, and is removed from the status
+        Assert.Equal(0, context.Metrics.PendingAcknowledgements);
+        await WaitUntilAsync(() => context.Repository.ReceivedCalls().SelectMany(c => c.GetArguments()).OfType<Patch>()
+            .Any(p => p.Document is Json.Patch.JsonPatch patch && patch.Operations.Any(o => o.Op == Json.Patch.OperationType.Remove && o.Path.ToString() == "/status/subscriber/pendingAck")),
+            "the pending acknowledgement to be cleared", context);
     }
 
     static async Task WaitUntilAsync(Func<bool> condition, string description, BrokerTestContext context, TimeSpan? timeout = null)
