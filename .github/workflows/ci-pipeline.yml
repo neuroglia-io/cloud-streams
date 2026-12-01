@@ -1,5 +1,6 @@
 name: Continuous integration
 
+# Builds and tests every change to main. Releases are cut by hand, with the Release workflow.
 on:
   push:
     branches: [ main ]
@@ -12,33 +13,16 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
-# Every run pushes a version commit to main, so two runs triggered by merges landing close together must never
-# version concurrently: the second push would be rejected as non-fast-forward. Runs are queued, never cancelled.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
 
-  versioning:
-    if: github.repository == 'neuroglia-io/cloud-streams' && github.ref_name == 'main'
-    uses: ./.github/workflows/versioning.yml
-    secrets: inherit
-
   build:
-    needs: [versioning]
     uses: ./.github/workflows/build-dotnet.yml
-    secrets: inherit
 
   test:
-    needs: [versioning]
     uses: ./.github/workflows/test-dotnet.yml
-    secrets: inherit
-
-  release:
-    needs: [build, test]
-    uses: ./.github/workflows/release.yml
-    secrets: inherit

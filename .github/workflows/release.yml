@@ -1,42 +1,101 @@
 name: Release
 
+# Cuts a release by hand, from the Actions tab: builds and tests main, sets the version of the projects, commits and tags
+# it, and creates the GitHub release, whose notes list the pull requests merged since the previous one. Publishing the
+# release runs the Publish workflow, which pushes the images, the chart, the packages and the binaries.
 on:
-  workflow_call:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'The part of the version to increment, from the latest release'
+        type: choice
+        options: [ patch, minor, major ]
+        default: patch
+      version:
+        description: 'Or an exact version, e.g. 2.0.0, which overrides the bump'
+        type: string
+        required: false
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
+
+  build:
+    if: github.repository == 'neuroglia-io/cloud-streams' && github.ref_name == 'main'
+    uses: ./.github/workflows/build-dotnet.yml
+
+  test:
+    if: github.repository == 'neuroglia-io/cloud-streams' && github.ref_name == 'main'
+    uses: ./.github/workflows/test-dotnet.yml
+
   release:
     name: Release
+    needs: [ build, test ]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
+      # The bot's token pushes the version commit to the protected branch, and creates a release that triggers the Publish
+      # workflow, which a release created with the workflow's own token wouldn't
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
-
-      - name: Pull latest version tag
-        run: |
-          git fetch
-          git pull
-          LATEST_TAG=$(git describe --tags $(git rev-list --tags --max-count=1))
-          echo "LATEST_TAG=$LATEST_TAG" >> $GITHUB_ENV
-          echo "LATEST_VERSION=${LATEST_TAG:1}" >> $GITHUB_ENV
-
-      - name: Retrieve build items
-        uses: actions/cache@v4
-        id: build-dotnet-cache
-        with:
-          path: ./**/Release/*.nupkg
-          key: build-dotnet-cache-${{ github.sha }}
-
-      - name: Release
-        uses: softprops/action-gh-release@c95fe1489396fe8a9eb87c0abf8aa5b2ef267fda
-        with:
-          tag_name: ${{ env.LATEST_TAG }}
-          name: ${{ env.LATEST_VERSION }}
           token: ${{ secrets.BOT_PAT }}
-          generate_release_notes: true
-          files: |
-            LICENSE
+
+      - name: Compute the version
+        env:
+          BUMP: ${{ inputs.bump }}
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          latest=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)
+          if [ -z "$latest" ]; then echo "::error::No release tag found"; exit 1; fi
+          if [ -z "$(git log --oneline "$latest..HEAD")" ]; then echo "::error::Nothing was merged since $latest"; exit 1; fi
+          IFS=. read -r major minor patch <<< "${latest#v}"
+          if [ -n "$REQUESTED" ]; then
+            version="${REQUESTED#v}"
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::$REQUESTED is not a version of the form major.minor.patch"; exit 1; fi
+            if [ "$(printf '%s\n%s\n' "${latest#v}" "$version" | sort -V | tail -n 1)" != "$version" ] || [ "$version" = "${latest#v}" ]; then
+              echo "::error::$version doesn't come after $latest"; exit 1
+            fi
+          else
+            case "$BUMP" in
+              major) version="$((major + 1)).0.0" ;;
+              minor) version="$major.$((minor + 1)).0" ;;
+              *) version="$major.$minor.$((patch + 1))" ;;
+            esac
+          fi
+          if git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then echo "::error::v$version already exists"; exit 1; fi
+          echo "Releasing $version, after $latest"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "PREVIOUS_TAG=$latest" >> "$GITHUB_ENV"
+
+      - name: Set the version of the projects
+        run: |
+          find src -name '*.csproj' -exec sed -i -E "s|<VersionPrefix>[^<]*</VersionPrefix>|<VersionPrefix>$VERSION</VersionPrefix>|" {} +
+          git diff --stat
+
+      - name: Commit and tag
+        env:
+          BOT_USERNAME: ${{ secrets.BOT_USERNAME }}
+          BOT_EMAIL: ${{ secrets.BOT_EMAIL }}
+        run: |
+          git config user.name "$BOT_USERNAME"
+          git config user.email "$BOT_EMAIL"
+          git commit -am "chore(release): Cloud Streams $VERSION [skip ci]"
+          git tag "v$VERSION"
+          # What was built and tested is what is released: if something was merged meanwhile, release again
+          git fetch origin main
+          if [ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]; then echo "::error::main moved since the release started: run it again"; exit 1; fi
+          git push --atomic origin HEAD:main "v$VERSION"
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.BOT_PAT }}
+        run: gh release create "v$VERSION" --title "$VERSION" --generate-notes --notes-start-tag "$PREVIOUS_TAG" --verify-tag

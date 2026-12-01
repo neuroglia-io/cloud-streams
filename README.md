@@ -101,7 +101,7 @@ We're thrilled that you're interested in contributing to our project on GitHub. 
 2. **Clone the Repository**: Clone the forked repository to your local machine using `git clone`.
 3. **Create a Branch**: Create a new branch for your contribution (`git checkout -b my-feature`).
 4. **Make Changes**: Make your changes and additions to the codebase.
-5. **Commit Changes**: Commit your changes with descriptive commit messages, whose subject reads `type(scope): description`, e.g. `fix(broker): retry deliveries refused with 429`: releases are versioned from them, `feat` making a minor release and `fix` a patch, and a subject without a scope is ignored.
+5. **Commit Changes**: Commit your changes with descriptive commit messages, whose subject reads `type(scope): description`, e.g. `fix(broker): retry deliveries refused with 429`: they keep the history readable. Releases are cut by hand, when there's something worth releasing, with the *Release* workflow, and their notes list the pull requests merged since the previous release.
 6. **Push Changes**: Push your changes to your forked repository (`git push origin my-feature`).
 7. **Submit a Pull Request**: Open a pull request from your forked repository to our main repository.
 
